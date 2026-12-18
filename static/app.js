@@ -1,10 +1,18 @@
 const $ = (selector) => document.querySelector(selector);
 
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+const STORY_MS = 5000;
+
+let me = null;        // inloggad användare
+let view = 0;         // höjs vid varje sidbyte, så att sena svar kan ignoreras
+let profile = null;   // profilen som visas
+let storyGroups = []; // händelser, samlade per person
+
+// ---------- Allmänt ----------
 
 // Anropar servern. Skickar med data = POST, annars GET.
 // FormData används när en bild ska med, annars skickas JSON.
-async function api(path, data) {
+async function api(path, data, method) {
   let options = {};
   if (data instanceof FormData) {
     options = { method: "POST", body: data };
@@ -15,6 +23,7 @@ async function api(path, data) {
       body: JSON.stringify(data),
     };
   }
+  if (method) options.method = method;
   let response;
   try {
     response = await fetch("/api/" + path, options);
@@ -37,7 +46,12 @@ function el(tag, className, text) {
   return element;
 }
 
-const initial = (name) => [...name][0].toUpperCase();
+function button(className, text, onClick) {
+  const element = el("button", className, text);
+  element.type = "button";
+  element.addEventListener("click", onClick);
+  return element;
+}
 
 function timeAgo(iso) {
   const date = new Date(iso);
@@ -48,18 +62,86 @@ function timeAgo(iso) {
   return date.toLocaleString("sv-SE", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 }
 
+const profileUrl = (user) => `#/u/${user.username}`;
+
+// Profilbilden, eller första bokstaven om ingen bild finns
+function avatar(user, size = "") {
+  if (!user.avatar) return el("span", `avatar ${size}`, [...user.name][0].toUpperCase());
+  const image = el("img", `avatar ${size}`);
+  image.src = user.avatar;
+  image.alt = "";
+  return image;
+}
+
+// Bild + namn + en rad under, som länk till profilen
+function person(user, subtitle) {
+  const link = el("a", "person");
+  link.href = profileUrl(user);
+  const who = el("div");
+  who.append(el("strong", "", user.name), el("div", "muted small", subtitle));
+  link.append(avatar(user), who);
+  return link;
+}
+
+// Skickar ett formulär, låser knappen under tiden och visar fel
+function onSubmit(form, send) {
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const error = form.querySelector(".error");
+    const submit = form.querySelector("button:not([type=button])");
+    error.textContent = "";
+    submit.disabled = true;
+    try {
+      await send(new FormData(form));
+    } catch (e) {
+      error.textContent = e.message;
+    } finally {
+      submit.disabled = false;
+    }
+  });
+}
+
+// Kopplar ihop bildknapp, förhandsvisning och storlekskontroll i ett formulär
+function setupImagePicker(form) {
+  const input = form.querySelector("input[type=file]");
+  const preview = form.querySelector(".preview");
+  const image = preview.querySelector("img");
+  const error = form.querySelector(".error");
+
+  function clear() {
+    input.value = "";
+    URL.revokeObjectURL(image.src);
+    image.removeAttribute("src");
+    preview.hidden = true;
+  }
+
+  form.querySelector(".pick-image").addEventListener("click", () => input.click());
+  form.querySelector(".remove-image").addEventListener("click", clear);
+  form.addEventListener("reset", () => {
+    error.textContent = "";
+    clear();
+  });
+  input.addEventListener("change", () => {
+    const file = input.files[0];
+    error.textContent = "";
+    if (!file) return clear();
+    if (file.size > MAX_IMAGE_BYTES) {
+      error.textContent = "Bilden får vara högst 10 MB";
+      return clear();
+    }
+    URL.revokeObjectURL(image.src);
+    image.src = URL.createObjectURL(file);
+    preview.hidden = false;
+  });
+}
+
+const closeDialogs = () => document.querySelectorAll("dialog[open]").forEach((d) => d.close());
+
+// ---------- Inlägg ----------
+
 function postCard(post) {
   const card = el("article", "card post");
-
-  const head = el("header", "post-head");
-  const who = el("div");
-  who.append(
-    el("strong", "", post.user.name),
-    el("div", "muted small", `@${post.user.username} · ${timeAgo(post.created_at)}`),
-  );
-  head.append(el("span", "avatar", initial(post.user.name)), who);
-  card.append(head);
-
+  card.append(person(post.user, `@${post.user.username} · ${timeAgo(post.created_at)}`));
   if (post.text) card.append(el("p", "post-text", post.text));
   if (post.image) {
     const image = el("img", "post-image");
@@ -71,8 +153,10 @@ function postCard(post) {
 }
 
 async function loadPosts() {
+  const current = view;
   try {
     const posts = await api("posts");
+    if (current !== view) return;
     $("#posts").replaceChildren(...posts.map(postCard));
     $("#no-posts").hidden = posts.length > 0;
   } catch (e) {
@@ -80,32 +164,296 @@ async function loadPosts() {
   }
 }
 
-function removeImage() {
-  $("#image-input").value = "";
-  URL.revokeObjectURL($("#preview-image").src);
-  $("#preview-image").removeAttribute("src");
-  $("#preview").hidden = true;
+setupImagePicker($("#post-form"));
+onSubmit($("#post-form"), async (data) => {
+  const post = await api("posts", data);
+  $("#post-form").reset();
+  $("#posts").prepend(postCard(post));
+  $("#no-posts").hidden = true;
+});
+
+// ---------- Händelser ----------
+
+let viewing = [0, 0]; // [person, händelse] som visas
+let viewerTimer;
+
+async function loadStories() {
+  const current = view;
+  try {
+    const groups = await api("stories");
+    if (current !== view) return;
+    storyGroups = groups;
+    renderStories();
+  } catch (e) {
+    $("#post-form .error").textContent = e.message;
+  }
 }
 
-function clearComposer() {
-  $("#post-form").reset();
-  $("#post-form .error").textContent = "";
-  removeImage();
+function storyCircle(user, label, onClick) {
+  const circle = button("story", undefined, onClick);
+  const ring = el("span", "ring");
+  ring.append(avatar(user, "big"));
+  circle.append(ring, el("span", "story-name", label));
+  return circle;
+}
+
+function renderStories() {
+  const mine = storyGroups.findIndex((group) => group.user.id === me.id);
+  const own = el("div", "story-own");
+  const circle = storyCircle(me, "Din händelse", () => (mine < 0 ? openStoryDialog() : openViewer(mine)));
+  if (mine < 0) circle.classList.add("none");
+  const add = button("add-story", "+", openStoryDialog);
+  add.setAttribute("aria-label", "Ny händelse");
+  own.append(circle, add);
+
+  const others = storyGroups.flatMap((group, index) =>
+    index === mine ? [] : [storyCircle(group.user, group.user.name, () => openViewer(index))]);
+  $("#stories").replaceChildren(own, ...others);
+}
+
+function openStoryDialog() {
+  $("#story-form").reset();
+  $("#story-dialog").showModal();
+}
+
+function openViewer(index) {
+  showStory(index, 0);
+  $("#viewer").showModal();
+}
+
+function showStory(g, s) {
+  clearTimeout(viewerTimer);
+  // I ändarna hoppar vi till föregående eller nästa person
+  if (s < 0 && g > 0) {
+    g -= 1;
+    s = storyGroups[g].stories.length - 1;
+  } else if (s < 0) {
+    s = 0;
+  } else if (s >= storyGroups[g].stories.length) {
+    g += 1;
+    s = 0;
+  }
+  if (g >= storyGroups.length) return $("#viewer").close();
+  viewing = [g, s];
+
+  const { user, stories } = storyGroups[g];
+  const story = stories[s];
+  $("#viewer-progress").replaceChildren(
+    ...stories.map((_, i) => el("span", i < s ? "done" : i === s ? "now" : "")));
+  $("#viewer-who").replaceChildren(person(user, timeAgo(story.created_at)));
+  $("#viewer-delete").hidden = user.id !== me.id;
+  $("#viewer-body").className = "viewer-body" + (story.image ? "" : ` text-only color-${story.id % 4}`);
+  $("#viewer-image").hidden = !story.image;
+  if (story.image) $("#viewer-image").src = story.image;
+  $("#viewer-text").textContent = story.text;
+  viewerTimer = setTimeout(() => showStory(g, s + 1), STORY_MS);
+}
+
+$("#viewer").addEventListener("close", () => clearTimeout(viewerTimer));
+$("#viewer").addEventListener("keydown", (event) => {
+  if (event.key === "ArrowLeft") showStory(viewing[0], viewing[1] - 1);
+  if (event.key === "ArrowRight") showStory(viewing[0], viewing[1] + 1);
+});
+$("#viewer-prev").addEventListener("click", () => showStory(viewing[0], viewing[1] - 1));
+$("#viewer-next").addEventListener("click", () => showStory(viewing[0], viewing[1] + 1));
+$("#viewer-who").addEventListener("click", () => $("#viewer").close());
+
+$("#viewer-delete").addEventListener("click", async () => {
+  const [g, s] = viewing;
+  const story = storyGroups[g].stories[s];
+  clearTimeout(viewerTimer);
+  if (!confirm("Ta bort händelsen?")) return showStory(g, s);
+  try {
+    await api(`stories/${story.id}`, undefined, "DELETE");
+  } catch (e) {
+    alert(e.message);
+  }
+  $("#viewer").close();
+  loadStories();
+});
+
+setupImagePicker($("#story-form"));
+onSubmit($("#story-form"), async (data) => {
+  await api("stories", data);
+  $("#story-form").reset();
+  $("#story-dialog").close();
+  await loadStories();
+});
+
+// ---------- Profil ----------
+
+async function loadProfile(username) {
+  const current = view;
+  if (profile?.username !== username) $("#profile").hidden = true;
+  try {
+    const [data, posts] = await Promise.all([api(`users/${username}`), api(`posts?author=${username}`)]);
+    if (current !== view) return;
+    renderProfile(data);
+    $("#profile-posts").replaceChildren(...posts.map(postCard));
+    $("#no-profile-posts").hidden = posts.length > 0;
+    $("#profile").hidden = false;
+  } catch (e) {
+    if (current !== view) return;
+    $("#profile").hidden = true;
+    $("#profile-error").textContent = e.message;
+    $("#profile-error").hidden = false;
+  }
+}
+
+function renderProfile(data) {
+  profile = data;
+  $("#profile-cover").style.backgroundImage = data.cover ? `url("${data.cover}")` : "";
+  $("#profile-avatar").replaceChildren(avatar(data, "huge"));
+  $("#profile-name").textContent = data.name;
+  $("#profile-username").textContent = `@${data.username}`;
+  $("#profile-mood").textContent = data.mood;
+  $("#profile-bio").textContent = data.bio;
+  $("#profile-interests").replaceChildren(...data.interests.map((i) => el("span", "chip", i)));
+  $("#edit-profile").hidden = !data.is_me;
+}
+
+$("#edit-profile").addEventListener("click", () => {
+  const form = $("#profile-form");
+  form.reset();
+  form.querySelector(".error").textContent = "";
+  for (const field of ["name", "mood", "bio"]) form.elements[field].value = profile[field];
+  $("#interest-options").replaceChildren(...profile.interest_options.map((interest) => {
+    const label = el("label", "chip");
+    const box = el("input");
+    box.type = "checkbox";
+    box.name = "interests";
+    box.value = interest;
+    box.checked = profile.interests.includes(interest);
+    label.append(box, interest);
+    return label;
+  }));
+  $("#profile-dialog").showModal();
+});
+
+onSubmit($("#profile-form"), async (data) => {
+  setMe(await api("profile", data));
+  $("#profile-dialog").close();
+  route();
+});
+
+// ---------- Flikarna på vänsterkanten och sök ----------
+
+const PANELS = { search: "Sök", messages: "Meddelanden", notifications: "Aviseringar" };
+let openPanel = null;
+let searchTimer;
+let searchNumber = 0;
+
+function openDrawer(panel) {
+  openPanel = panel;
+  $("#drawer-title").textContent = PANELS[panel];
+  $("#panel-search").hidden = panel !== "search";
+  $("#panel-soon").hidden = panel === "search";
+  $("#panel-soon").textContent = `${PANELS[panel]} kommer i ett senare steg.`;
+  $("#drawer").hidden = false;
+  $("#dock").classList.add("open");
+  if (panel === "search") $("#search-input").focus();
+}
+
+function closeDrawer() {
+  openPanel = null;
+  $("#drawer").hidden = true;
+  $("#dock").classList.remove("open");
+}
+
+function clearSearch() {
+  clearTimeout(searchTimer);
+  searchNumber += 1;
+  $("#search-input").value = "";
+  $("#search-results").replaceChildren();
+  $("#search-message").hidden = true;
+}
+
+async function search(number) {
+  const query = $("#search-input").value.trim();
+  let users = [];
+  let message = "Ingen hittades.";
+  try {
+    if (query) users = await api("search?q=" + encodeURIComponent(query));
+  } catch (e) {
+    message = e.message;
+  }
+  if (number !== searchNumber) return; // man har hunnit skriva något nytt
+  $("#search-results").replaceChildren(...users.map((user) => person(user, `@${user.username}`)));
+  $("#search-message").textContent = message;
+  $("#search-message").hidden = !query || users.length > 0;
+}
+
+$("#search-input").addEventListener("input", () => {
+  clearTimeout(searchTimer);
+  const number = ++searchNumber;
+  searchTimer = setTimeout(() => search(number), 200);
+});
+
+for (const tab of document.querySelectorAll("#dock button")) {
+  tab.addEventListener("click", () => {
+    tab.blur();
+    if (openPanel === tab.dataset.panel) closeDrawer();
+    else openDrawer(tab.dataset.panel);
+  });
+}
+$("#drawer-close").addEventListener("click", closeDrawer);
+$("#search-results").addEventListener("click", closeDrawer);
+document.addEventListener("click", (event) => {
+  if (!event.target.closest("#drawer, #dock")) closeDrawer();
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") closeDrawer();
+});
+
+// ---------- Sidbyten och in-/utloggning ----------
+
+// Adressen bestämmer vad som visas: #/u/namn är en profil, allt annat startsidan
+function route() {
+  if (!me) return;
+  view += 1;
+  closeDrawer();
+  closeDialogs();
+  const username = location.hash.match(/^#\/u\/([a-z0-9_.]+)$/)?.[1];
+  $("#home").hidden = Boolean(username);
+  $("#profile-error").hidden = true;
+  if (username) {
+    loadProfile(username);
+  } else {
+    $("#profile").hidden = true;
+    loadStories();
+    loadPosts();
+  }
+  window.scrollTo(0, 0);
+}
+
+function setMe(user) {
+  me = user;
+  $("#me-link").href = profileUrl(user);
+  $("#me-avatar").replaceChildren(avatar(user));
+  $("#me-name").textContent = user.name;
+  $("#post-form textarea").placeholder = `Vad händer, ${user.name}?`;
 }
 
 function showApp(user) {
-  $("#me-name").textContent = user.name;
-  $("#me-avatar").textContent = initial(user.name);
-  $("#post-form textarea").placeholder = `Vad händer, ${user.name}?`;
+  setMe(user);
   $("#auth").hidden = true;
   $("#app").hidden = false;
-  loadPosts();
+  route();
 }
 
+// Tömmer allt, så att nästa person inte ser något som blivit kvar
 function showAuth() {
-  clearComposer();
-  $("#posts").replaceChildren();
+  me = null;
+  view += 1;
+  profile = null;
+  storyGroups = [];
+  closeDrawer();
+  closeDialogs();
+  clearSearch();
+  document.querySelectorAll("#app form").forEach((form) => form.reset());
+  for (const id of ["#stories", "#posts", "#profile-posts"]) $(id).replaceChildren();
   $("#no-posts").hidden = true;
+  $("#profile").hidden = true;
   $("#app").hidden = true;
   $("#auth").hidden = false;
 }
@@ -117,29 +465,22 @@ function selectTab(register) {
   $("#tab-register").classList.toggle("active", register);
 }
 
-function handleForm(form, path) {
-  form.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    const error = form.querySelector(".error");
-    const button = form.querySelector("button");
-    error.textContent = "";
-    button.disabled = true;
-    try {
-      const user = await api(path, Object.fromEntries(new FormData(form)));
-      form.reset();
-      showApp(user);
-    } catch (e) {
-      error.textContent = e.message;
-    } finally {
-      button.disabled = false;
-    }
+for (const [id, path] of [["#login-form", "login"], ["#register-form", "register"]]) {
+  onSubmit($(id), async (data) => {
+    const user = await api(path, Object.fromEntries(data));
+    $(id).reset();
+    showApp(user);
   });
 }
 
 $("#tab-login").addEventListener("click", () => selectTab(false));
 $("#tab-register").addEventListener("click", () => selectTab(true));
-handleForm($("#login-form"), "login");
-handleForm($("#register-form"), "register");
+document.querySelectorAll("dialog .close").forEach((closer) =>
+  closer.addEventListener("click", () => closer.closest("dialog").close()));
+$("#home-link").addEventListener("click", () => {
+  if (location.hash === "#/") route(); // redan hemma: hämta nytt
+});
+window.addEventListener("hashchange", route);
 
 $("#logout").addEventListener("click", async () => {
   try {
@@ -148,43 +489,9 @@ $("#logout").addEventListener("click", async () => {
     alert(e.message);
     return;
   }
+  history.replaceState(null, "", location.pathname);
   selectTab(false);
   showAuth();
-});
-
-$("#pick-image").addEventListener("click", () => $("#image-input").click());
-$("#remove-image").addEventListener("click", removeImage);
-
-$("#image-input").addEventListener("change", () => {
-  const file = $("#image-input").files[0];
-  const error = $("#post-form .error");
-  error.textContent = "";
-  if (!file) return removeImage();
-  if (file.size > MAX_IMAGE_BYTES) {
-    error.textContent = "Bilden får vara högst 10 MB";
-    return removeImage();
-  }
-  URL.revokeObjectURL($("#preview-image").src);
-  $("#preview-image").src = URL.createObjectURL(file);
-  $("#preview").hidden = false;
-});
-
-$("#post-form").addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const error = $("#post-form .error");
-  const button = $("#publish");
-  error.textContent = "";
-  button.disabled = true;
-  try {
-    const post = await api("posts", new FormData(event.target));
-    clearComposer();
-    $("#posts").prepend(postCard(post));
-    $("#no-posts").hidden = true;
-  } catch (e) {
-    error.textContent = e.message;
-  } finally {
-    button.disabled = false;
-  }
 });
 
 api("me").then(showApp).catch(showAuth);

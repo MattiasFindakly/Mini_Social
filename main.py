@@ -19,6 +19,11 @@ SESSION_DAYS = 30
 UPLOADS = Path(os.environ.get("VIMMEL_UPLOADS", BASE / "uploads"))
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
 MAX_POST_LENGTH = 5000
+MAX_STORY_LENGTH = 200
+MAX_BIO_LENGTH = 300
+MAX_MOOD_LENGTH = 60
+INTERESTS = ["Mat", "Fika", "Gaming", "Träning", "Musik", "Film", "Djur",
+             "Resor", "Mode", "Böcker", "Foto", "Natur", "Teknik", "Politik"]
 
 hasher = PasswordHasher()
 UPLOADS.mkdir(parents=True, exist_ok=True)
@@ -36,6 +41,12 @@ def db():
             yield conn
     finally:
         conn.close()
+
+
+def add_column(conn, table, column, definition):
+    """Lägger till en kolumn i databaser som skapades innan den fanns."""
+    if column not in [row["name"] for row in conn.execute(f"PRAGMA table_info({table})")]:
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
 
 
 def init_db():
@@ -60,7 +71,19 @@ def init_db():
                 image TEXT,
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             );
+            CREATE TABLE IF NOT EXISTS stories (
+                id INTEGER PRIMARY KEY,
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                text TEXT NOT NULL,
+                image TEXT,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            );
         """)
+        add_column(conn, "users", "avatar", "TEXT")
+        add_column(conn, "users", "cover", "TEXT")
+        add_column(conn, "users", "bio", "TEXT NOT NULL DEFAULT ''")
+        add_column(conn, "users", "mood", "TEXT NOT NULL DEFAULT ''")
+        add_column(conn, "users", "interests", "TEXT NOT NULL DEFAULT ''")
 
 
 @asynccontextmanager
@@ -70,6 +93,84 @@ async def lifespan(app):
 
 
 app = FastAPI(title="Vimmel", lifespan=lifespan)
+
+
+# ---------- Hjälpfunktioner ----------
+
+def clean_name(name):
+    name = name.strip()
+    if not 1 <= len(name) <= 40:
+        raise HTTPException(400, "Namnet måste vara 1–40 tecken")
+    return name
+
+
+def clean_text(text, max_length, what):
+    text = text.replace("\r\n", "\n").strip()
+    if len(text) > max_length:
+        raise HTTPException(400, f"{what} får vara högst {max_length} tecken")
+    return text
+
+
+def image_url(filename):
+    return f"/uploads/{filename}" if filename else None
+
+
+def public_user(row):
+    """Det om en användare som får skickas till webbläsaren."""
+    return {"id": row["id"], "username": row["username"], "name": row["name"],
+            "avatar": image_url(row["avatar"])}
+
+
+# ---------- Bilder ----------
+
+def image_extension(data):
+    """Tittar på filens innehåll, eftersom filnamnet kan ljuga."""
+    if data.startswith(b"\xff\xd8\xff"):
+        return ".jpg"
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return ".png"
+    if data.startswith((b"GIF87a", b"GIF89a")):
+        return ".gif"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return ".webp"
+    return None
+
+
+def has_file(upload):
+    return upload is not None and bool(upload.filename)
+
+
+def read_image(upload):
+    """Läser och kontrollerar en uppladdad bild. Returnerar (innehåll, filändelse)."""
+    data = upload.file.read(MAX_IMAGE_BYTES + 1)
+    if len(data) > MAX_IMAGE_BYTES:
+        raise HTTPException(413, "Bilden får vara högst 10 MB")
+    extension = image_extension(data)
+    if extension is None:
+        raise HTTPException(400, "Bilden måste vara JPG, PNG, GIF eller WEBP")
+    return data, extension
+
+
+def write_image(image):
+    """Sparar i uploads/ och returnerar det nya filnamnet."""
+    data, extension = image
+    filename = secrets.token_hex(16) + extension
+    (UPLOADS / filename).write_bytes(data)
+    return filename
+
+
+def delete_image(filename):
+    if filename:
+        (UPLOADS / filename).unlink(missing_ok=True)
+
+
+def read_content(text, image, max_length, what):
+    """Gemensamt för inlägg och händelser: det krävs text eller bild."""
+    text = clean_text(text, max_length, what)
+    if not text and not has_file(image):
+        raise HTTPException(400, "Skriv något eller välj en bild")
+    filename = write_image(read_image(image)) if has_file(image) else None
+    return text, filename
 
 
 # ---------- Inloggning ----------
@@ -83,11 +184,6 @@ class Register(BaseModel):
 class Login(BaseModel):
     username: str
     password: str
-
-
-def public_user(row):
-    """Det om en användare som får skickas till webbläsaren."""
-    return {"id": row["id"], "username": row["username"], "name": row["name"]}
 
 
 def start_session(conn, response, user_id):
@@ -111,10 +207,8 @@ def current_user(token: str | None = Cookie(None, alias=COOKIE)):
 
 @app.post("/api/register", status_code=201)
 def register(data: Register, response: Response):
-    name = data.name.strip()
+    name = clean_name(data.name)
     username = data.username.strip().lower()
-    if not 1 <= len(name) <= 40:
-        raise HTTPException(400, "Namnet måste vara 1–40 tecken")
     if not re.fullmatch(r"[a-z0-9_.]{3,20}", username):
         raise HTTPException(400, "Användarnamnet måste vara 3–20 tecken: a–z, 0–9, punkt eller understreck")
     if not 6 <= len(data.password) <= 200:
@@ -130,7 +224,7 @@ def register(data: Register, response: Response):
             start_session(conn, response, user_id)
     except sqlite3.IntegrityError:
         raise HTTPException(409, "Användarnamnet är upptaget")
-    return {"id": user_id, "username": username, "name": name}
+    return {"id": user_id, "username": username, "name": name, "avatar": None}
 
 
 @app.post("/api/login")
@@ -163,58 +257,31 @@ def me(user=Depends(current_user)):
     return user
 
 
-# ---------- Bilder ----------
-
-def image_extension(data):
-    """Tittar på filens innehåll, eftersom filnamnet kan ljuga."""
-    if data.startswith(b"\xff\xd8\xff"):
-        return ".jpg"
-    if data.startswith(b"\x89PNG\r\n\x1a\n"):
-        return ".png"
-    if data.startswith((b"GIF87a", b"GIF89a")):
-        return ".gif"
-    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
-        return ".webp"
-    return None
-
-
-def save_image(upload):
-    """Sparar en uppladdad bild i uploads/ och returnerar det nya filnamnet."""
-    data = upload.file.read(MAX_IMAGE_BYTES + 1)
-    if len(data) > MAX_IMAGE_BYTES:
-        raise HTTPException(413, "Bilden får vara högst 10 MB")
-    extension = image_extension(data)
-    if extension is None:
-        raise HTTPException(400, "Bilden måste vara JPG, PNG, GIF eller WEBP")
-    filename = secrets.token_hex(16) + extension
-    (UPLOADS / filename).write_bytes(data)
-    return filename
-
-
 # ---------- Inlägg ----------
 
 POSTS_SQL = """
-    SELECT posts.id, posts.text, posts.image,
+    SELECT posts.id AS post_id, posts.text, posts.image,
            strftime('%Y-%m-%dT%H:%M:%SZ', posts.created_at) AS created_at,
-           users.id AS user_id, users.username, users.name
+           users.id, users.username, users.name, users.avatar
     FROM posts JOIN users ON users.id = posts.user_id
 """
 
 
 def post_to_dict(row):
     return {
-        "id": row["id"],
+        "id": row["post_id"],
         "text": row["text"],
-        "image": f"/uploads/{row['image']}" if row["image"] else None,
+        "image": image_url(row["image"]),
         "created_at": row["created_at"],
-        "user": {"id": row["user_id"], "username": row["username"], "name": row["name"]},
+        "user": public_user(row),
     }
 
 
 @app.get("/api/posts")
-def list_posts(user=Depends(current_user)):
+def list_posts(author: str | None = None, user=Depends(current_user)):
+    where, values = ("WHERE users.username = ? ", (author,)) if author else ("", ())
     with db() as conn:
-        rows = conn.execute(POSTS_SQL + "ORDER BY posts.id DESC LIMIT 50").fetchall()
+        rows = conn.execute(POSTS_SQL + where + "ORDER BY posts.id DESC LIMIT 50", values).fetchall()
     return [post_to_dict(row) for row in rows]
 
 
@@ -224,13 +291,7 @@ def create_post(
     image: UploadFile | None = File(None),
     user=Depends(current_user),
 ):
-    text = text.replace("\r\n", "\n").strip()
-    has_image = image is not None and bool(image.filename)
-    if not text and not has_image:
-        raise HTTPException(400, "Skriv något eller välj en bild")
-    if len(text) > MAX_POST_LENGTH:
-        raise HTTPException(400, f"Inlägget får vara högst {MAX_POST_LENGTH} tecken")
-    filename = save_image(image) if has_image else None
+    text, filename = read_content(text, image, MAX_POST_LENGTH, "Inlägget")
     with db() as conn:
         post_id = conn.execute(
             "INSERT INTO posts (user_id, text, image) VALUES (?, ?, ?)",
@@ -238,6 +299,137 @@ def create_post(
         ).lastrowid
         row = conn.execute(POSTS_SQL + "WHERE posts.id = ?", (post_id,)).fetchone()
     return post_to_dict(row)
+
+
+# ---------- Händelser (stories) ----------
+
+@app.get("/api/stories")
+def list_stories(user=Depends(current_user)):
+    """Händelser från det senaste dygnet, samlade per person."""
+    with db() as conn:
+        rows = conn.execute("""
+            SELECT stories.id AS story_id, stories.text, stories.image,
+                   strftime('%Y-%m-%dT%H:%M:%SZ', stories.created_at) AS created_at,
+                   users.id, users.username, users.name, users.avatar
+            FROM stories JOIN users ON users.id = stories.user_id
+            WHERE stories.created_at > datetime('now', '-1 day')
+            ORDER BY stories.id
+        """).fetchall()
+    groups = {}
+    for row in rows:
+        group = groups.setdefault(row["id"], {"user": public_user(row), "stories": []})
+        group["stories"].append({
+            "id": row["story_id"],
+            "text": row["text"],
+            "image": image_url(row["image"]),
+            "created_at": row["created_at"],
+        })
+    # Din egen först, sedan den som lagt ut senast
+    return sorted(
+        groups.values(),
+        key=lambda g: (g["user"]["id"] == user["id"], g["stories"][-1]["id"]),
+        reverse=True,
+    )
+
+
+@app.post("/api/stories", status_code=201)
+def create_story(
+    text: str = Form(""),
+    image: UploadFile | None = File(None),
+    user=Depends(current_user),
+):
+    text, filename = read_content(text, image, MAX_STORY_LENGTH, "Texten i en händelse")
+    with db() as conn:
+        story_id = conn.execute(
+            "INSERT INTO stories (user_id, text, image) VALUES (?, ?, ?)",
+            (user["id"], text, filename),
+        ).lastrowid
+    return {"id": story_id}
+
+
+@app.delete("/api/stories/{story_id}")
+def delete_story(story_id: int, user=Depends(current_user)):
+    with db() as conn:
+        row = conn.execute(
+            "SELECT image FROM stories WHERE id = ? AND user_id = ?", (story_id, user["id"])
+        ).fetchone()
+        if row is None:
+            raise HTTPException(404, "Händelsen finns inte")
+        conn.execute("DELETE FROM stories WHERE id = ?", (story_id,))
+    delete_image(row["image"])
+    return {"ok": True}
+
+
+# ---------- Profil och sök ----------
+
+def profile_to_dict(row, viewer):
+    profile = public_user(row) | {
+        "cover": image_url(row["cover"]),
+        "bio": row["bio"],
+        "mood": row["mood"],
+        "interests": row["interests"].split(",") if row["interests"] else [],
+        "is_me": row["id"] == viewer["id"],
+    }
+    if profile["is_me"]:
+        profile["interest_options"] = INTERESTS
+    return profile
+
+
+@app.get("/api/users/{username}")
+def get_profile(username: str, user=Depends(current_user)):
+    with db() as conn:
+        row = conn.execute("SELECT * FROM users WHERE username = ?", (username,)).fetchone()
+    if row is None:
+        raise HTTPException(404, "Användaren finns inte")
+    return profile_to_dict(row, user)
+
+
+@app.post("/api/profile")
+def update_profile(
+    name: str = Form(""),
+    bio: str = Form(""),
+    mood: str = Form(""),
+    interests: list[str] = Form([]),
+    avatar: UploadFile | None = File(None),
+    cover: UploadFile | None = File(None),
+    user=Depends(current_user),
+):
+    name = clean_name(name)
+    bio = clean_text(bio, MAX_BIO_LENGTH, "Beskrivningen")
+    mood = clean_text(mood, MAX_MOOD_LENGTH, "Humöret")
+    chosen = ",".join(i for i in INTERESTS if i in interests)
+    # Kontrollera båda bilderna innan något sparas
+    images = {column: read_image(upload)
+              for column, upload in (("avatar", avatar), ("cover", cover)) if has_file(upload)}
+
+    with db() as conn:
+        old = conn.execute("SELECT * FROM users WHERE id = ?", (user["id"],)).fetchone()
+        conn.execute(
+            "UPDATE users SET name = ?, bio = ?, mood = ?, interests = ? WHERE id = ?",
+            (name, bio, mood, chosen, user["id"]),
+        )
+        for column, image in images.items():
+            conn.execute(f"UPDATE users SET {column} = ? WHERE id = ?", (write_image(image), user["id"]))
+        row = conn.execute("SELECT * FROM users WHERE id = ?", (user["id"],)).fetchone()
+    for column in images:
+        delete_image(old[column])
+    return profile_to_dict(row, user)
+
+
+@app.get("/api/search")
+def search(q: str = "", user=Depends(current_user)):
+    q = q.strip().lstrip("@").casefold()
+    if not q:
+        return []
+    with db() as conn:
+        # SQLites egen LIKE förstår inte att Å och å är samma, så vi använder Pythons
+        conn.create_function("casefold", 1, str.casefold)
+        rows = conn.execute(
+            "SELECT * FROM users WHERE instr(casefold(name), ?) > 0 OR instr(username, ?) > 0 "
+            "ORDER BY name LIMIT 20",
+            (q, q),
+        ).fetchall()
+    return [public_user(row) for row in rows]
 
 
 # ---------- Webbsidan ----------

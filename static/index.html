@@ -51,41 +51,56 @@
   <!-- Inloggad -->
   <div id="app" hidden>
     <header class="topbar">
-      <span class="logo">Vimmel</span>
-      <div class="me">
-        <span class="avatar" id="me-avatar"></span>
+      <a id="me-link" class="me" title="Till din profil">
+        <span id="me-avatar"></span>
         <span id="me-name"></span>
-        <button type="button" id="logout" class="button secondary">Logga ut</button>
-      </div>
+      </a>
+      <a id="home-link" class="logo" href="#/">Vimmel</a>
+      <button type="button" id="logout" class="button secondary">Logga ut</button>
     </header>
 
     <div class="layout">
-      <nav class="menu">
-        <span class="active">🏠 Hem</span>
-        <span title="Kommer snart">🧭 Upptäck</span>
-        <span title="Kommer snart">👤 Profil</span>
-        <span title="Kommer snart">👥 Vänner</span>
-        <span title="Kommer snart">💬 Meddelanden</span>
-        <span title="Kommer snart">❤️ Gillade</span>
-      </nav>
-
       <main>
-        <form id="post-form" class="card">
-          <textarea name="text" rows="3" maxlength="5000" aria-label="Skriv ett inlägg"></textarea>
-          <div id="preview" class="preview" hidden>
-            <img id="preview-image" alt="Förhandsvisning">
-            <button type="button" id="remove-image" aria-label="Ta bort bilden">✕</button>
-          </div>
-          <input type="file" name="image" id="image-input" accept="image/jpeg,image/png,image/gif,image/webp" hidden>
-          <p class="error" role="alert"></p>
-          <div class="composer-actions">
-            <button type="button" id="pick-image" class="button secondary">📷 Bild</button>
-            <button class="button" id="publish">Publicera</button>
-          </div>
-        </form>
+        <!-- Startsidan -->
+        <div id="home">
+          <div id="stories" class="card stories"></div>
 
-        <div id="posts"></div>
-        <p id="no-posts" class="muted empty" hidden>Inga inlägg än. Skriv det första!</p>
+          <form id="post-form" class="card">
+            <textarea name="text" rows="3" maxlength="5000" aria-label="Skriv ett inlägg"></textarea>
+            <div class="preview" hidden>
+              <img alt="Förhandsvisning">
+              <button type="button" class="remove-image" aria-label="Ta bort bilden">✕</button>
+            </div>
+            <input type="file" name="image" accept="image/jpeg,image/png,image/gif,image/webp" hidden>
+            <p class="error" role="alert"></p>
+            <div class="actions">
+              <button type="button" class="button secondary pick-image">📷 Bild</button>
+              <button class="button">Publicera</button>
+            </div>
+          </form>
+
+          <div id="posts"></div>
+          <p id="no-posts" class="muted empty" hidden>Inga inlägg än. Skriv det första!</p>
+        </div>
+
+        <!-- En profil -->
+        <div id="profile" hidden>
+          <section class="card profile">
+            <div id="profile-cover" class="cover"></div>
+            <div class="profile-body">
+              <div id="profile-avatar"></div>
+              <h2 id="profile-name"></h2>
+              <div id="profile-username" class="muted"></div>
+              <p id="profile-mood" class="mood"></p>
+              <p id="profile-bio" class="post-text"></p>
+              <div id="profile-interests" class="chips"></div>
+              <button type="button" id="edit-profile" class="button secondary">Redigera profil</button>
+            </div>
+          </section>
+          <div id="profile-posts"></div>
+          <p id="no-profile-posts" class="muted empty" hidden>Inga inlägg än.</p>
+        </div>
+        <p id="profile-error" class="muted empty" hidden></p>
       </main>
 
       <aside class="card side">
@@ -93,6 +108,97 @@
         <p class="muted">Dyker upp när det finns fler att lära känna.</p>
       </aside>
     </div>
+
+    <!-- Flikarna på vänsterkanten -->
+    <nav id="dock" class="dock" aria-label="Snabbmeny">
+      <div class="dock-tabs">
+        <div class="dock-inner">
+          <button type="button" data-panel="search">🔍 Sök</button>
+          <button type="button" data-panel="messages">💬 Meddelanden</button>
+          <button type="button" data-panel="notifications">🔔 Aviseringar</button>
+        </div>
+      </div>
+      <span class="dock-handle" aria-hidden="true">›</span>
+    </nav>
+
+    <aside id="drawer" class="card drawer" hidden>
+      <header class="drawer-head">
+        <h3 id="drawer-title"></h3>
+        <button type="button" id="drawer-close" class="icon-button" aria-label="Stäng">✕</button>
+      </header>
+      <div id="panel-search">
+        <input id="search-input" type="search" placeholder="Namn eller användarnamn" aria-label="Sök personer" autocomplete="off">
+        <div id="search-results"></div>
+        <p id="search-message" class="muted" hidden></p>
+      </div>
+      <p id="panel-soon" class="muted" hidden></p>
+    </aside>
+
+    <dialog id="story-dialog">
+      <form id="story-form">
+        <h3>Ny händelse</h3>
+        <textarea name="text" rows="3" maxlength="200" placeholder="Skriv något, välj en bild eller båda" aria-label="Text"></textarea>
+        <div class="preview" hidden>
+          <img alt="Förhandsvisning">
+          <button type="button" class="remove-image" aria-label="Ta bort bilden">✕</button>
+        </div>
+        <input type="file" name="image" accept="image/jpeg,image/png,image/gif,image/webp" hidden>
+        <p class="error" role="alert"></p>
+        <div class="actions">
+          <button type="button" class="button secondary pick-image">📷 Bild</button>
+          <span>
+            <button type="button" class="button secondary close">Avbryt</button>
+            <button class="button">Lägg ut</button>
+          </span>
+        </div>
+        <p class="muted small">Syns i 24 timmar.</p>
+      </form>
+    </dialog>
+
+    <dialog id="viewer">
+      <div id="viewer-progress" class="progress"></div>
+      <header class="viewer-head">
+        <div id="viewer-who"></div>
+        <button type="button" id="viewer-delete" class="icon-button" aria-label="Ta bort händelsen">🗑</button>
+        <button type="button" class="icon-button close" aria-label="Stäng" autofocus>✕</button>
+      </header>
+      <div id="viewer-body" class="viewer-body">
+        <img id="viewer-image" alt="Bild i händelsen">
+        <p id="viewer-text"></p>
+      </div>
+      <button type="button" id="viewer-prev" class="viewer-nav" aria-label="Föregående">‹</button>
+      <button type="button" id="viewer-next" class="viewer-nav" aria-label="Nästa">›</button>
+    </dialog>
+
+    <dialog id="profile-dialog">
+      <form id="profile-form">
+        <h3>Redigera profil</h3>
+        <label>Namn
+          <input name="name" maxlength="40" required>
+        </label>
+        <label>Humör
+          <input name="mood" maxlength="60" placeholder="☕ behöver kaffe">
+        </label>
+        <label>Beskrivning
+          <textarea name="bio" rows="3" maxlength="300"></textarea>
+        </label>
+        <label>Profilbild
+          <input type="file" name="avatar" accept="image/jpeg,image/png,image/gif,image/webp">
+        </label>
+        <label>Omslagsbild
+          <input type="file" name="cover" accept="image/jpeg,image/png,image/gif,image/webp">
+        </label>
+        <fieldset>
+          <legend>Intressen</legend>
+          <div id="interest-options" class="chips"></div>
+        </fieldset>
+        <p class="error" role="alert"></p>
+        <div class="actions">
+          <button type="button" class="button secondary close">Avbryt</button>
+          <button class="button">Spara</button>
+        </div>
+      </form>
+    </dialog>
   </div>
 
   <script src="/static/app.js"></script>

@@ -4,8 +4,15 @@
 
 **Utseende**
 - Namn: Vimmel. Ljust med lila som huvudfärg. Bara för datorskärm.
-- Meny till vänster, flöde i mitten, vänförslag till höger, stora kort som på Instagram.
+- Flöde i mitten, vänförslag till höger, stora kort som på Instagram.
+- Uppe till vänster: egen profilbild och namn, leder till profilen. "Vimmel" i mitten leder hem.
+- Mitt på vänsterkanten: en ruta som fäller ut flikarna Sök, Meddelanden och Aviseringar när musen är där.
+- Ingen annan meny. Upptäck blir en flik ovanför flödet, Vänner och Gillade nås från profilen.
 - Appen på svenska. De flesta bottar skriver svenska, några engelska.
+
+**Händelser (stories)**
+- En rad med runda profilbilder längst upp. Bild och/eller kort text.
+- Försvinner efter 24 timmar. Egna kan tas bort.
 
 **Inlägg och reaktioner**
 - Egna bilder kan laddas upp i inlägg, kommentarer, tillägg, meddelanden, som profilbild och omslag.
@@ -23,6 +30,7 @@
 
 **Profil**
 - Namn, profilbild, omslagsbild, beskrivning, intressen, humörstatus, vänner, inlägg.
+- Intressen väljs från en fast lista, så att de går att matcha.
 
 **Meddelanden**
 - Vänner chattar fritt. Andra hamnar under "Meddelandeförfrågningar".
@@ -49,14 +57,14 @@ Varje steg får både funktion och webbsida, så att det går att testa i webbl�
 
 - [x] 1. Grund och konton: design, registrera, logga in och ut (hashade lösenord)
 - [x] 2. Inlägg: skriva med text och bild, och visa
-- [ ] 3. Reaktioner, kommentarer och svar
-- [ ] 4. Ändra, ta bort och bygg vidare
-- [ ] 5. Profil: bilder, beskrivning, intressen, humör
-- [ ] 6. Vänner: sök personer, förfrågningar, ta bort vän
+- [x] 3. Nytt upplägg, händelser, profil och sök
+- [ ] 4. Reaktioner, kommentarer och svar
+- [ ] 5. Ändra, ta bort och bygg vidare
+- [ ] 6. Vänner: förfrågningar, ta bort vän
 - [ ] 7. Flöde, Upptäck och Gillade
 - [ ] 8. Vänförslag
 - [ ] 9. Bottar: 20 karaktärer med ritade bilder
 - [ ] 10. Bottarna lever i bakgrunden: tempo-reglage och drama
-- [ ] 11. Notiser och automatisk uppdatering
+- [ ] 11. Aviseringar och automatisk uppdatering
 - [ ] 12. Privata meddelanden
 - [ ] 13. Testdata: skript som lägger till (och tar bort) 1000 passiva användare
