@@ -66,11 +66,10 @@ function timeAgo(iso) {
 
 const profileUrl = (user) => `#/u/${user.username}`;
 
-// Profilbilden, eller första bokstaven om ingen bild finns
+// Profilbilden, eller ett tecknat ansikte (faces.js) om ingen bild finns
 function avatar(user, size = "") {
-  if (!user.avatar) return el("span", `avatar ${size}`, [...user.name][0].toUpperCase());
   const image = el("img", `avatar ${size}`);
-  image.src = user.avatar;
+  image.src = user.avatar || faceUrl(user.username);
   image.alt = "";
   return image;
 }

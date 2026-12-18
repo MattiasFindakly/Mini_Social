@@ -17,6 +17,8 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+import bots
+
 BASE = Path(__file__).parent
 DB_FILE = os.environ.get("VIMMEL_DB", BASE / "vimmel.db")
 COOKIE = "vimmel_session"
@@ -147,6 +149,8 @@ def init_db():
         add_column(conn, "users", "mood", "TEXT NOT NULL DEFAULT ''")
         add_column(conn, "users", "interests", "TEXT NOT NULL DEFAULT ''")
         add_column(conn, "users", "show_likes", "INTEGER NOT NULL DEFAULT 0")
+        add_column(conn, "users", "is_bot", "INTEGER NOT NULL DEFAULT 0")
+        conn.execute("CREATE INDEX IF NOT EXISTS posts_time ON posts(created_at, id)")
 
 
 # ---------- Flöde och vänförslag i minnet ----------
@@ -160,7 +164,7 @@ class Memory:
     def __init__(self):
         self.lock = threading.Lock()     # flera anrop kan pågå samtidigt
         self.friends = defaultdict(set)  # person -> vänner
-        self.posts = defaultdict(list)   # person -> egna inläggs-id, äldst först
+        self.posts = defaultdict(list)   # person -> egna inlägg som (tid, id), äldst först
         self.interests = {}              # person -> intressen
         self.members = defaultdict(set)  # intresse -> personer
 
@@ -175,17 +179,18 @@ class Memory:
             for row in conn.execute("SELECT from_id, to_id FROM friendships WHERE accepted"):
                 self.friends[row["from_id"]].add(row["to_id"])
                 self.friends[row["to_id"]].add(row["from_id"])
-            for row in conn.execute("SELECT id, user_id FROM posts ORDER BY id"):
-                self.posts[row["user_id"]].append(row["id"])
+            for row in conn.execute("SELECT id, user_id, created_at FROM posts ORDER BY created_at, id"):
+                self.posts[row["user_id"]].append((row["created_at"], row["id"]))
 
     def add_post(self, user_id, post_id):
-        with self.lock:
-            insort(self.posts[user_id], post_id)
+        with self.lock, db() as conn:
+            row = conn.execute("SELECT created_at FROM posts WHERE id = ?", (post_id,)).fetchone()
+            if row:
+                insort(self.posts[user_id], (row["created_at"], post_id))
 
     def remove_post(self, user_id, post_id):
         with self.lock:
-            if post_id in self.posts[user_id]:
-                self.posts[user_id].remove(post_id)
+            self.posts[user_id] = [post for post in self.posts[user_id] if post[1] != post_id]
 
     def sync_friends(self, a, b):
         """Läser av databasen, så att minnet blir rätt även om två ändringar sker samtidigt."""
@@ -227,14 +232,14 @@ class Memory:
             return {user_id, *self.friends.get(user_id, ())}
 
     def feed(self, user_id, before, limit):
-        """De nyaste inläggen från dig och dina vänner. Högre id = nyare."""
+        """Id för de nyaste inläggen från dig och dina vänner. before = (tid, id)."""
         people = self.circle(user_id)
         with self.lock:
             # Varje persons lista är redan sorterad, så de behöver bara flätas ihop
             newest_first = heapq.merge(*(reversed(self.posts.get(p, [])) for p in people), reverse=True)
-            if before is not None:
-                newest_first = (i for i in newest_first if i < before)
-            return list(islice(newest_first, limit))
+            if before:
+                newest_first = (post for post in newest_first if post < before)
+            return [post_id for _, post_id in islice(newest_first, limit)]
 
 
 memory = Memory()
@@ -243,6 +248,8 @@ memory = Memory()
 @asynccontextmanager
 async def lifespan(app):
     init_db()
+    with db() as conn:
+        bots.create(conn, UPLOADS, hasher)
     memory.load()
     yield
 
@@ -417,6 +424,7 @@ def register(data: Register, response: Response):
                 (username, name, password_hash),
             ).lastrowid
             start_session(conn, response, user_id)
+            bots.welcome(conn, user_id)
     except sqlite3.IntegrityError:
         raise HTTPException(409, "Användarnamnet är upptaget")
     return {"id": user_id, "username": username, "name": name, "avatar": None}
@@ -509,6 +517,9 @@ def add_friend(username: str, user=Depends(current_user)):
         # Hade den andra redan frågat så är det här ett ja
         conn.execute("UPDATE friendships SET accepted = 1 WHERE from_id = ? AND to_id = ?",
                      (other["id"], user["id"]))
+        if other["is_bot"]:  # bottar säger ja direkt (tills de får eget liv i nästa steg)
+            conn.execute("UPDATE friendships SET accepted = 1 WHERE from_id = ? AND to_id = ?",
+                         (user["id"], other["id"]))
         status = friend_status(conn, user["id"], other["id"])
     memory.sync_friends(user["id"], other["id"])
     return {"friend_status": status}
@@ -682,23 +693,30 @@ def list_posts(
     """En sida inlägg, nyast först. feed=friends ger dina och vänners.
     before=id ger nästa sida."""
     with db() as conn:
+        last = None  # (tid, id) för det sista inlägget på förra sidan
+        if before is not None:
+            row = conn.execute("SELECT created_at, id FROM posts WHERE id = ?", (before,)).fetchone()
+            if row is None:
+                return []
+            last = tuple(row)
         if feed == "friends":
-            ids = memory.feed(user["id"], before, PAGE_SIZE)
+            ids = memory.feed(user["id"], last, PAGE_SIZE)
             marks = ",".join("?" * len(ids))
             rows = conn.execute(
-                POSTS_SQL + f"WHERE posts.id IN ({marks}) ORDER BY posts.id DESC", ids
+                POSTS_SQL + f"WHERE posts.id IN ({marks}) ORDER BY posts.created_at DESC, posts.id DESC", ids
             ).fetchall()
         else:
             conditions, values = [], []
             if author:
                 conditions.append("users.username = ?")
                 values.append(author)
-            if before is not None:
-                conditions.append("posts.id < ?")
-                values.append(before)
+            if last:
+                conditions.append("(posts.created_at, posts.id) < (?, ?)")
+                values.extend(last)
             where = "WHERE " + " AND ".join(conditions) + " " if conditions else ""
             rows = conn.execute(
-                POSTS_SQL + where + "ORDER BY posts.id DESC LIMIT ?", (*values, PAGE_SIZE)
+                POSTS_SQL + where + "ORDER BY posts.created_at DESC, posts.id DESC LIMIT ?",
+                (*values, PAGE_SIZE)
             ).fetchall()
         return posts_to_dicts(conn, rows, user["id"])
 
@@ -951,7 +969,7 @@ def list_stories(feed: str = "all", user=Depends(current_user)):
     # Din egen först, sedan den som lagt ut senast
     return sorted(
         groups.values(),
-        key=lambda g: (g["user"]["id"] == user["id"], g["stories"][-1]["id"]),
+        key=lambda g: (g["user"]["id"] == user["id"], g["stories"][-1]["created_at"], g["stories"][-1]["id"]),
         reverse=True,
     )
 

@@ -50,6 +50,9 @@
 - Regelbaserade: i chatten svarar de på nyckelord med mallar.
 - Bilder ritas av appen.
 - Reglage i appen: pausa, lugnt, lagom, livligt.
+- De ser ut som vanliga användare, inget botmärke. De har en historia redan från början.
+- Alla utan egen profilbild får ett tecknat ansikte, bottar som människor.
+- Karaktärer: dramatikern, skvallraren, politiska debattörer, den peppiga, den kontroversiella.
 
 **Uppdatering**
 - Reaktioner, kommentarer, chatt och notiser uppdateras av sig själva.
@@ -71,7 +74,7 @@ Varje steg får både funktion och webbsida, så att det går att testa i webbl�
 - [x] 6. Vänner: förfrågningar, ta bort vän, och valet "Vänner" för bygg vidare
 - [x] 7. Flöde, Upptäck och Gillade
 - [x] 8. Vänförslag
-- [ ] 9. Bottar: 20 karaktärer med ritade bilder
+- [x] 9. Bottar: 20 karaktärer med ritade bilder
 - [ ] 10. Bottarna lever i bakgrunden: tempo-reglage och drama
 - [ ] 11. Aviseringar och automatisk uppdatering
 - [ ] 12. Privata meddelanden
