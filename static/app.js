@@ -1356,6 +1356,26 @@ document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") closeDrawer();
 });
 
+// ---------- Ljust och mörkt ----------
+
+function showTheme(theme) {
+  document.documentElement.dataset.theme = theme;
+  $("#theme").textContent = theme === "dark" ? "☀️" : "🌙";
+  $("#theme").title = theme === "dark" ? "Byt till ljust läge" : "Byt till mörkt läge";
+  $("#theme").setAttribute("aria-label", $("#theme").title);
+}
+
+$("#theme").addEventListener("click", () => {
+  const theme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  localStorage.setItem("vimmel-theme", theme);
+  showTheme(theme);
+});
+// Har man inte valt själv följer sidan med när datorn byter
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", (event) => {
+  if (!localStorage.getItem("vimmel-theme")) showTheme(event.matches ? "dark" : "light");
+});
+showTheme(document.documentElement.dataset.theme);
+
 // ---------- Sidbyten och in-/utloggning ----------
 
 // Adressen bestämmer vad som visas:

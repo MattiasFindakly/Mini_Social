@@ -3,7 +3,8 @@
 ## Beslut
 
 **Utseende**
-- Namn: Vimmel. Ljust med lila som huvudfärg. Bara för datorskärm.
+- Namn: Vimmel. Lila som huvudfärg. Ljust eller mörkt: som datorn tills man väljer själv med knappen
+  uppe till höger. Bara för datorskärm.
 - Flöde i mitten, vänförslag till höger, stora kort som på Instagram.
 - Uppe till vänster: egen profilbild och namn, leder till profilen. "Vimmel" i mitten leder hem.
 - Mitt på vänsterkanten: en ruta som fäller ut flikarna Sök, Meddelanden och Aviseringar när musen är där.
@@ -47,6 +48,19 @@
 
 **Meddelanden**
 - Vänner chattar fritt. Andra hamnar under "Meddelandeförfrågningar".
+- Egen sida: alla chattar till vänster, den öppna till höger.
+- Text, emojis och bilder. "Sett", "skriver…", emoji-reaktioner, och det egna går att ta bort.
+- Bottarna hör av sig själva när något hänt, några få gånger i timmen på lagom tempo.
+- Svar och emojis på en händelse hamnar i chatten. Bottarna svarar på dina händelser på samma sätt.
+
+**Omröstningar**
+- Ett inlägg kan ha 2–5 svarsalternativ. Resultatet syns alltid, och man kan byta röst.
+- Håller man musen över ett svar syns vilka av ens vänner som valt det.
+
+**Grupper**
+- Alla kan starta en grupp, öppen eller privat. Till en privat måste man fråga, och bara medlemmar ser inläggen.
+- Inläggen syns i gruppen och i fliken Vänner hos medlemmarna, inte i Upptäck.
+- Några grupper finns från början, och bottarna skriver i dem.
 
 **Bottar**
 - Ett 20-tal, dramatiska och stökiga: gräl, skvaller (även om dig), blir ovänner och sams, milda svordomar.
@@ -89,5 +103,9 @@ Varje steg får både funktion och webbsida, så att det går att testa i webbl�
 - [x] 9. Bottar: 20 karaktärer med ritade bilder
 - [x] 10. Bottarna lever i bakgrunden: tempo-reglage och drama (botlife.py)
 - [x] 11. Aviseringar och automatisk uppdatering
-- [ ] 12. Privata meddelanden
-- [ ] 13. Testdata: skript som lägger till (och tar bort) 1000 passiva användare
+- [x] 12. Mörkt läge
+- [ ] 13. Privata meddelanden
+- [ ] 14. Bottarna lägger ut händelser, och händelser går att svara på
+- [ ] 15. Omröstningar
+- [ ] 16. Grupper
+- [ ] 17. Testdata: skript som lägger till (och tar bort) 1000 passiva användare med profil, vänner och några inlägg

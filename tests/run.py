@@ -2,25 +2,44 @@
 Eller bara några:        venv\\Scripts\\python tests\\run.py live scroll
 Behövs en gång först:    venv\\Scripts\\pip install -r tests\\requirements.txt
 
-Testerna startar egna servrar på port 8765 med tillfälliga databaser och styr Edge.
-Din databas och din server på port 8000 rörs inte.
+Fyra testfiler körs samtidigt. Varje fil startar en egen server (port 8765 och uppåt)
+med en tillfällig databas och styr Edge. Din databas och din server på port 8000 rörs inte.
 """
 import os
+import queue
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+
+AT_ONCE = 4
+SLOW = ["test_steg11", "test_steg10", "test_live"]  # börjar först, så att de inte blir ensamma kvar på slutet
 
 wanted = sys.argv[1:]
 files = [f for f in sorted(Path(__file__).parent.glob("test_*.py")) if not wanted or any(w in f.stem for w in wanted)]
-env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONDONTWRITEBYTECODE": "1"}
+files.sort(key=lambda f: f.stem not in SLOW)
 sys.stdout.reconfigure(encoding="utf-8")
-failed = []
-for f in files:
-    result = subprocess.run([sys.executable, str(f)], env=env, capture_output=True, encoding="utf-8", errors="replace")
+ports = queue.Queue()
+for number in range(AT_ONCE):
+    ports.put(8765 + number)
+
+
+def run(f):
+    port = ports.get()  # två servrar får aldrig samma port
+    try:
+        env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONDONTWRITEBYTECODE": "1", "VIMMEL_TEST_PORT": str(port)}
+        result = subprocess.run([sys.executable, str(f)], env=env, capture_output=True, encoding="utf-8", errors="replace")
+    finally:
+        ports.put(port)
     checks = sum(line.startswith("OK ") for line in result.stdout.splitlines())
-    print(f"{'FEL' if result.returncode else 'OK '}  {f.stem} ({checks} kontroller)", flush=True)
+    report = f"{'FEL' if result.returncode else 'OK '}  {f.stem} ({checks} kontroller)"
     if result.returncode:
-        failed.append(f.stem)
-        print((result.stdout + result.stderr)[-3000:])
+        report += "\n" + (result.stdout + result.stderr)[-3000:]
+    print(report, flush=True)
+    return None if result.returncode == 0 else f.stem
+
+
+with ThreadPoolExecutor(AT_ONCE) as pool:
+    failed = [name for name in pool.map(run, files) if name]
 print(f"Fel i: {', '.join(failed)}" if failed else "ALLT GICK BRA")
 sys.exit(bool(failed))

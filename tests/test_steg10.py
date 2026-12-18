@@ -363,10 +363,12 @@ with vimmel(bots=True, live="0.02", drama="0") as (db_file, uploads), sync_playw
     with page.expect_response(lambda r: "/comments" in r.url and r.request.method == "POST"):
         thread.locator("form button:not([type=button])").click()
 
+    page.select_option("#tempo", "paus")  # annars hinner han svara innan vi ser att förfrågan är skickad
     page.goto(URL + "/#/u/dennishult")
     add = page.locator("#profile-friendship").get_by_role("button", name="➕ Lägg till vän")
     add.click()
     expect(page.locator("#profile-friendship")).to_contain_text("Vänförfrågan skickad")
+    page.select_option("#tempo", "livligt")
     for _ in range(20):
         page.wait_for_timeout(500)
         page.reload()
