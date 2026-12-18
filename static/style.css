@@ -221,6 +221,7 @@ label.chip { cursor: pointer; }
   background: linear-gradient(45deg, #ff7ab6, var(--lila));
 }
 .ring .avatar { border: 3px solid white; width: 66px; height: 66px; }
+.story.seen .ring { background: #6f6a85; }
 .story.none .ring { background: var(--kant); }
 .story-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .story-own { position: relative; flex-shrink: 0; }

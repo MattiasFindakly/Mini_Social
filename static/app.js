@@ -555,7 +555,10 @@ onSubmit($("#post-form"), async (data) => {
 // ---------- Händelser ----------
 
 let viewing = [0, 0]; // [person, händelse] som visas
+let viewerGroups = []; // händelserna som bläddras i visaren
 let viewerTimer;
+
+const unseen = (group) => group.stories.filter((story) => !story.seen);
 
 async function loadStories() {
   const current = view;
@@ -569,8 +572,11 @@ async function loadStories() {
   }
 }
 
-function storyCircle(user, label, onClick) {
+// Ringen: ljus = något nytt, mörk = allt sett, grå = ingen händelse
+function storyCircle(user, label, group, onClick) {
   const circle = button("story", undefined, onClick);
+  if (!group) circle.classList.add("none");
+  else if (!unseen(group).length) circle.classList.add("seen");
   const ring = el("span", "ring");
   ring.append(avatar(user, "big"));
   circle.append(ring, el("span", "story-name", label));
@@ -580,14 +586,14 @@ function storyCircle(user, label, onClick) {
 function renderStories() {
   const mine = storyGroups.findIndex((group) => group.user.id === me.id);
   const own = el("div", "story-own");
-  const circle = storyCircle(me, "Din händelse", () => (mine < 0 ? openStoryDialog() : openViewer(mine)));
-  if (mine < 0) circle.classList.add("none");
+  const circle = storyCircle(me, "Din händelse", storyGroups[mine],
+    () => (mine < 0 ? openStoryDialog() : openViewer(mine)));
   const add = button("add-story", "+", openStoryDialog);
   add.setAttribute("aria-label", "Ny händelse");
   own.append(circle, add);
 
   const others = storyGroups.flatMap((group, index) =>
-    index === mine ? [] : [storyCircle(group.user, group.user.name, () => openViewer(index))]);
+    index === mine ? [] : [storyCircle(group.user, group.user.name, group, () => openViewer(index))]);
   $("#stories").replaceChildren(own, ...others);
 }
 
@@ -596,8 +602,16 @@ function openStoryDialog() {
   $("#story-dialog").showModal();
 }
 
+// Har personen något nytt visas bara det nya, annars allt igen
 function openViewer(index) {
-  showStory(index, 0);
+  const onlyNew = unseen(storyGroups[index]).length > 0;
+  viewerGroups = storyGroups
+    .map((group) => {
+      const fresh = unseen(group);
+      return { user: group.user, stories: fresh.length || onlyNew ? fresh : group.stories };
+    })
+    .filter((group) => group.stories.length);
+  showStory(viewerGroups.findIndex((group) => group.user.id === storyGroups[index].user.id), 0);
   $("#viewer").showModal();
 }
 
@@ -606,18 +620,22 @@ function showStory(g, s) {
   // I ändarna hoppar vi till föregående eller nästa person
   if (s < 0 && g > 0) {
     g -= 1;
-    s = storyGroups[g].stories.length - 1;
+    s = viewerGroups[g].stories.length - 1;
   } else if (s < 0) {
     s = 0;
-  } else if (s >= storyGroups[g].stories.length) {
+  } else if (s >= viewerGroups[g].stories.length) {
     g += 1;
     s = 0;
   }
-  if (g >= storyGroups.length) return $("#viewer").close();
+  if (g >= viewerGroups.length) return $("#viewer").close();
   viewing = [g, s];
 
-  const { user, stories } = storyGroups[g];
+  const { user, stories } = viewerGroups[g];
   const story = stories[s];
+  if (!story.seen) {
+    story.seen = true;
+    api(`stories/${story.id}/view`, undefined, "POST").catch(() => {});
+  }
   $("#viewer-progress").replaceChildren(
     ...stories.map((_, i) => el("span", i < s ? "done" : i === s ? "now" : "")));
   $("#viewer-who").replaceChildren(person(user, timeAgo(story.created_at)));
@@ -629,7 +647,10 @@ function showStory(g, s) {
   viewerTimer = setTimeout(() => showStory(g, s + 1), STORY_MS);
 }
 
-$("#viewer").addEventListener("close", () => clearTimeout(viewerTimer));
+$("#viewer").addEventListener("close", () => {
+  clearTimeout(viewerTimer);
+  if (me) renderStories(); // ringen blir mörk när allt är sett
+});
 $("#viewer").addEventListener("keydown", (event) => {
   if (event.key === "ArrowLeft") showStory(viewing[0], viewing[1] - 1);
   if (event.key === "ArrowRight") showStory(viewing[0], viewing[1] + 1);
@@ -640,7 +661,7 @@ $("#viewer-who").addEventListener("click", () => $("#viewer").close());
 
 $("#viewer-delete").addEventListener("click", async () => {
   const [g, s] = viewing;
-  const story = storyGroups[g].stories[s];
+  const story = viewerGroups[g].stories[s];
   clearTimeout(viewerTimer);
   if (!confirm("Ta bort händelsen?")) return showStory(g, s);
   try {

@@ -13,6 +13,7 @@
 **Händelser (stories)**
 - En rad med runda profilbilder längst upp. Bild och/eller kort text.
 - Försvinner efter 24 timmar. Egna kan tas bort.
+- Ringen blir mörk när man sett allt. Ny händelse gör den ljus igen, och då visas bara det nya.
 
 **Inlägg och reaktioner**
 - Egna bilder kan laddas upp i inlägg, kommentarer, tillägg, meddelanden, som profilbild och omslag.

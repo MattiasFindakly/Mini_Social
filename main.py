@@ -88,6 +88,11 @@ def init_db():
                 image TEXT,
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             );
+            CREATE TABLE IF NOT EXISTS story_views (
+                story_id INTEGER NOT NULL REFERENCES stories(id) ON DELETE CASCADE,
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                PRIMARY KEY (story_id, user_id)
+            );
             CREATE TABLE IF NOT EXISTS comments (
                 id INTEGER PRIMARY KEY,
                 post_id INTEGER NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
@@ -863,11 +868,13 @@ def list_stories(feed: str = "all", user=Depends(current_user)):
         rows = conn.execute("""
             SELECT stories.id AS story_id, stories.text, stories.image,
                    strftime('%Y-%m-%dT%H:%M:%SZ', stories.created_at) AS created_at,
+                   EXISTS (SELECT 1 FROM story_views
+                           WHERE story_id = stories.id AND user_id = ?) AS seen,
                    users.id, users.username, users.name, users.avatar
             FROM stories JOIN users ON users.id = stories.user_id
             WHERE stories.created_at > datetime('now', '-1 day')
             ORDER BY stories.id
-        """).fetchall()
+        """, (user["id"],)).fetchall()
     if feed == "friends":
         circle = memory.circle(user["id"])
         rows = [row for row in rows if row["id"] in circle]
@@ -879,6 +886,7 @@ def list_stories(feed: str = "all", user=Depends(current_user)):
             "text": row["text"],
             "image": image_url(row["image"]),
             "created_at": row["created_at"],
+            "seen": bool(row["seen"]),
         })
     # Din egen först, sedan den som lagt ut senast
     return sorted(
@@ -901,6 +909,18 @@ def create_story(
             (user["id"], text, filename),
         ).lastrowid
     return {"id": story_id}
+
+
+@app.post("/api/stories/{story_id}/view")
+def view_story(story_id: int, user=Depends(current_user)):
+    """Kommer ihåg att du sett händelsen."""
+    with db() as conn:
+        conn.execute(
+            "INSERT OR IGNORE INTO story_views (story_id, user_id) "
+            "SELECT id, ? FROM stories WHERE id = ?",
+            (user["id"], story_id),
+        )
+    return {"ok": True}
 
 
 @app.delete("/api/stories/{story_id}")
