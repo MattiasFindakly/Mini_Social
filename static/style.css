@@ -80,13 +80,14 @@ h2, h3 { margin-top: 0; }
 
 form { display: flex; flex-direction: column; gap: 14px; }
 label { display: flex; flex-direction: column; gap: 6px; font-size: 14px; font-weight: 600; }
-input {
+input, textarea {
   border: 1px solid var(--kant);
   border-radius: 10px;
   padding: 10px 12px;
   font: inherit;
 }
-input:focus { outline: 2px solid var(--lila); border-color: transparent; }
+textarea { resize: vertical; }
+input:focus, textarea:focus { outline: 2px solid var(--lila); border-color: transparent; }
 .error { color: #c62848; margin: 0; font-size: 14px; }
 .error:empty { display: none; }
 
@@ -122,6 +123,37 @@ input:focus { outline: 2px solid var(--lila); border-color: transparent; }
 .menu { display: flex; flex-direction: column; gap: 4px; }
 .menu span { padding: 10px 14px; border-radius: 10px; color: var(--gra); }
 .menu span.active { background: var(--lila-ljus); color: var(--lila-mork); font-weight: 600; }
+
+/* Inlägg */
+.avatar { flex-shrink: 0; }
+.composer-actions { display: flex; justify-content: space-between; }
+.preview { position: relative; }
+.preview img { display: block; width: 100%; max-height: 320px; object-fit: contain; background: var(--lila-ljus); border-radius: 10px; }
+.preview button {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 50%;
+  background: rgb(0 0 0 / 65%);
+  color: white;
+  cursor: pointer;
+}
+.post { margin-top: 16px; }
+.post-head { display: flex; align-items: center; gap: 12px; }
+.small { font-size: 13px; }
+.post-text { margin: 16px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; }
+.post-image {
+  display: block;
+  width: calc(100% + 48px);
+  max-height: 600px;
+  object-fit: contain;
+  margin: 16px -24px 0;
+  background: var(--lila-ljus);
+}
+.empty { text-align: center; margin-top: 32px; }
 
 /* Smalt fönster: göm högerspalten */
 @media (max-width: 1000px) {

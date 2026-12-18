@@ -70,10 +70,22 @@
       </nav>
 
       <main>
-        <article class="card">
-          <h2 id="welcome"></h2>
-          <p>Här kommer flödet. Nästa steg är att kunna skriva inlägg.</p>
-        </article>
+        <form id="post-form" class="card">
+          <textarea name="text" rows="3" maxlength="5000" aria-label="Skriv ett inlägg"></textarea>
+          <div id="preview" class="preview" hidden>
+            <img id="preview-image" alt="Förhandsvisning">
+            <button type="button" id="remove-image" aria-label="Ta bort bilden">✕</button>
+          </div>
+          <input type="file" name="image" id="image-input" accept="image/jpeg,image/png,image/gif,image/webp" hidden>
+          <p class="error" role="alert"></p>
+          <div class="composer-actions">
+            <button type="button" id="pick-image" class="button secondary">📷 Bild</button>
+            <button class="button" id="publish">Publicera</button>
+          </div>
+        </form>
+
+        <div id="posts"></div>
+        <p id="no-posts" class="muted empty" hidden>Inga inlägg än. Skriv det första!</p>
       </main>
 
       <aside class="card side">
