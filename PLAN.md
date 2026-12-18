@@ -66,6 +66,7 @@
 **Teknik**
 - Användarnamn + lösenord. Man förblir inloggad (cookie).
 - Uppladdade bilder och databasen läggs inte i git.
+- Tester ligger i tests/, kör dem med tests/run.py (se filen).
 
 ## Steg
 
@@ -81,6 +82,11 @@ Varje steg får både funktion och webbsida, så att det går att testa i webbl�
 - [x] 8. Vänförslag
 - [x] 9. Bottar: 20 karaktärer med ritade bilder
 - [ ] 10. Bottarna lever i bakgrunden: tempo-reglage och drama
+      Klart: nya bottinlägg av sig själva och tempo-reglaget. Kvar: kommentarer och reaktioner på dina
+      inlägg, drama (ovänner och sams), skvaller, och att bottar inte säger ja direkt till en
+      vänförfrågan (add_friend gör så tillfälligt).
 - [ ] 11. Aviseringar och automatisk uppdatering
+      Klart: nya inlägg dyker upp av sig själva. Kvar: aviseringar, och att reaktioner och
+      kommentarer uppdateras.
 - [ ] 12. Privata meddelanden
 - [ ] 13. Testdata: skript som lägger till (och tar bort) 1000 passiva användare
