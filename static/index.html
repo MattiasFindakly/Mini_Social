@@ -201,6 +201,22 @@
     </dialog>
   </div>
 
+  <template id="comment-template">
+    <form class="comment-form">
+      <div class="comment-row">
+        <input name="text" maxlength="1000" aria-label="Kommentar" autocomplete="off">
+        <button type="button" class="icon-button pick-image" aria-label="Lägg till bild">📷</button>
+        <button class="button">Skicka</button>
+      </div>
+      <div class="preview" hidden>
+        <img alt="Förhandsvisning">
+        <button type="button" class="remove-image" aria-label="Ta bort bilden">✕</button>
+      </div>
+      <input type="file" name="image" accept="image/jpeg,image/png,image/gif,image/webp" hidden>
+      <p class="error" role="alert"></p>
+    </form>
+  </template>
+
   <script src="/static/app.js"></script>
 </body>
 </html>

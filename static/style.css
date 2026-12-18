@@ -76,6 +76,7 @@ h2, h3 { margin-top: 0; }
   background: var(--lila);
   color: white;
 }
+.avatar.small { width: 30px; height: 30px; font-size: 13px; }
 .avatar.big { width: 64px; height: 64px; font-size: 24px; }
 .avatar.huge { width: 112px; height: 112px; font-size: 44px; border: 4px solid white; }
 
@@ -243,6 +244,52 @@ label.chip { cursor: pointer; }
   background: var(--lila-ljus);
 }
 .empty { text-align: center; margin-top: 32px; }
+
+/* Reaktioner och kommentarer */
+.post-actions { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-top: 16px; }
+.reactions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.reaction {
+  padding: 3px 10px;
+  background: white;
+  border: 1px solid var(--kant);
+  border-radius: 999px;
+  font: inherit;
+  font-size: 14px;
+  color: var(--text);
+  cursor: pointer;
+}
+.reaction:hover { background: var(--lila-ljus); }
+.reaction.mine { background: var(--lila-ljus); border-color: var(--lila); color: var(--lila-mork); font-weight: 600; }
+.link {
+  padding: 2px 4px;
+  background: none;
+  border: 0;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--gra);
+  cursor: pointer;
+}
+.link:hover { color: var(--lila-mork); }
+.comments { display: flex; flex-direction: column; gap: 14px; margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--kant); }
+.threads { display: flex; flex-direction: column; gap: 14px; }
+.threads:empty { display: none; }
+.thread { display: flex; flex-direction: column; gap: 10px; }
+.replies { display: flex; flex-direction: column; gap: 10px; margin-left: 38px; }
+.replies:empty { display: none; }
+.thread > .comment-form { margin-left: 38px; }
+.comment { display: flex; align-items: flex-start; gap: 8px; }
+.comment-body { min-width: 0; }
+.bubble { width: fit-content; max-width: 100%; padding: 8px 12px; border-radius: 14px; background: var(--bakgrund); overflow-wrap: anywhere; }
+.comment-name { font-size: 14px; font-weight: 600; }
+.comment-text { white-space: pre-wrap; }
+.comment-image { display: block; max-width: 100%; max-height: 260px; margin-top: 6px; border-radius: 12px; }
+.comment-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 4px; }
+.comment-meta .reaction { padding: 1px 8px; font-size: 13px; }
+.comment-form { gap: 8px; }
+.comment-row { display: flex; align-items: center; gap: 8px; }
+.comment-row input { flex: 1; min-width: 0; }
+.comment-form .preview img { max-height: 160px; }
 
 /* Profil */
 .profile { padding: 0; overflow: hidden; }

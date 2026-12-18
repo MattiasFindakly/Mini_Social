@@ -2,6 +2,7 @@ const $ = (selector) => document.querySelector(selector);
 
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 const STORY_MS = 5000;
+const REACTIONS = ["❤️", "😂", "😮", "😢", "🔥"]; // samma som i main.py
 
 let me = null;        // inloggad användare
 let view = 0;         // höjs vid varje sidbyte, så att sena svar kan ignoreras
@@ -137,6 +138,164 @@ function setupImagePicker(form) {
 
 const closeDialogs = () => document.querySelectorAll("dialog[open]").forEach((d) => d.close());
 
+// ---------- Reaktioner och kommentarer ----------
+
+// På inlägg syns alla emojis. På kommentarer (compact) bara de som använts, tills man trycker Reagera.
+function reactionBar(url, reactions, compact) {
+  const bar = el("div", "reactions");
+  let open = false;
+
+  function draw() {
+    const shown = compact && !open ? REACTIONS.filter((e) => reactions.counts[e]) : REACTIONS;
+    const buttons = shown.map((emoji) => {
+      const count = reactions.counts[emoji];
+      const chip = button("reaction", count ? `${emoji} ${count}` : emoji, () => choose(emoji));
+      chip.setAttribute("aria-pressed", reactions.mine === emoji);
+      chip.classList.toggle("mine", reactions.mine === emoji);
+      return chip;
+    });
+    if (compact) {
+      buttons.push(button("link", open ? "Stäng" : "Reagera", () => {
+        open = !open;
+        draw();
+      }));
+    }
+    bar.replaceChildren(...buttons);
+  }
+
+  // Samma emoji en gång till tar bort reaktionen
+  async function choose(emoji) {
+    try {
+      reactions = await api(url, { emoji: reactions.mine === emoji ? null : emoji });
+    } catch (e) {
+      return alert(e.message);
+    }
+    open = false;
+    draw();
+  }
+
+  draw();
+  return bar;
+}
+
+function commentForm(post, parent, placeholder, onSent) {
+  const form = $("#comment-template").content.firstElementChild.cloneNode(true);
+  form.elements.text.placeholder = placeholder;
+  setupImagePicker(form);
+  onSubmit(form, async (data) => {
+    if (parent) data.append("parent_id", parent.id);
+    const comment = await api(`posts/${post.id}/comments`, data);
+    form.reset();
+    onSent(comment);
+  });
+  return form;
+}
+
+function commentItem(comment, reply) {
+  const item = el("div", "comment");
+  const picture = el("a");
+  picture.href = profileUrl(comment.user);
+  picture.append(avatar(comment.user, "small"));
+
+  const name = el("a", "comment-name", comment.user.name);
+  name.href = profileUrl(comment.user);
+  const bubble = el("div", "bubble");
+  bubble.append(name);
+  if (comment.text) bubble.append(el("div", "comment-text", comment.text));
+
+  const body = el("div", "comment-body");
+  body.append(bubble);
+  if (comment.image) {
+    const image = el("img", "comment-image");
+    image.src = comment.image;
+    image.alt = "Bild i kommentaren";
+    body.append(image);
+  }
+  const meta = el("div", "comment-meta");
+  meta.append(
+    el("span", "muted small", timeAgo(comment.created_at)),
+    button("link", "Svara", () => reply(comment)),
+    reactionBar(`comments/${comment.id}/reaction`, comment.reactions, true),
+  );
+  body.append(meta);
+  item.append(picture, body);
+  return item;
+}
+
+// En kommentar med sina svar
+function commentThread(post, comment, added) {
+  const thread = el("div", "thread");
+  const replies = el("div", "replies");
+  let form = null;
+
+  function reply(to) {
+    if (!form) {
+      form = commentForm(post, comment, "", (answer) => {
+        replies.append(commentItem(answer, reply));
+        form.remove();
+        form = null;
+        added();
+      });
+      thread.append(form);
+    }
+    const input = form.elements.text;
+    input.placeholder = `Svara ${to.user.name}…`;
+    // Svar på ett svar börjar med @namn, så man ser vem det gäller
+    if (/^(@\S+ )?$/.test(input.value)) {
+      input.value = to !== comment && to.user.id !== me.id ? `@${to.user.username} ` : "";
+    }
+    input.focus();
+  }
+
+  replies.append(...(comment.replies ?? []).map((r) => commentItem(r, reply)));
+  thread.append(commentItem(comment, reply), replies);
+  return thread;
+}
+
+// Knappen som visar kommentarerna. De hämtas första gången man trycker.
+function commentToggle(post, section) {
+  let count = post.comment_count;
+  let loaded = false;
+  const toggle = button("link comment-toggle", "", open);
+
+  function label() {
+    toggle.textContent = count ? `💬 ${count} ${count === 1 ? "kommentar" : "kommentarer"}` : "💬 Kommentera";
+  }
+
+  function added() {
+    count += 1;
+    label();
+  }
+
+  async function open() {
+    if (loaded) {
+      section.hidden = !section.hidden;
+      return;
+    }
+    loaded = true;
+    try {
+      const comments = await api(`posts/${post.id}/comments`);
+      count = comments.reduce((sum, c) => sum + 1 + c.replies.length, 0);
+      label();
+      const list = el("div", "threads");
+      list.append(...comments.map((c) => commentThread(post, c, added)));
+      const form = commentForm(post, null, "Skriv en kommentar", (comment) => {
+        list.append(commentThread(post, comment, added));
+        added();
+      });
+      section.replaceChildren(list, form);
+      section.hidden = false;
+      form.elements.text.focus();
+    } catch (e) {
+      loaded = false;
+      alert(e.message);
+    }
+  }
+
+  label();
+  return toggle;
+}
+
 // ---------- Inlägg ----------
 
 function postCard(post) {
@@ -149,6 +308,11 @@ function postCard(post) {
     image.alt = "Bild i inlägget";
     card.append(image);
   }
+  const actions = el("div", "post-actions");
+  const comments = el("div", "comments");
+  comments.hidden = true;
+  actions.append(reactionBar(`posts/${post.id}/reaction`, post.reactions), commentToggle(post, comments));
+  card.append(actions, comments);
   return card;
 }
 

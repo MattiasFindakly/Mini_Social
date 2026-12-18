@@ -22,6 +22,8 @@ MAX_POST_LENGTH = 5000
 MAX_STORY_LENGTH = 200
 MAX_BIO_LENGTH = 300
 MAX_MOOD_LENGTH = 60
+MAX_COMMENT_LENGTH = 1000
+REACTIONS = ["❤️", "😂", "😮", "😢", "🔥"]
 INTERESTS = ["Mat", "Fika", "Gaming", "Träning", "Musik", "Film", "Djur",
              "Resor", "Mode", "Böcker", "Foto", "Natur", "Teknik", "Politik"]
 
@@ -78,6 +80,30 @@ def init_db():
                 image TEXT,
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             );
+            CREATE TABLE IF NOT EXISTS comments (
+                id INTEGER PRIMARY KEY,
+                post_id INTEGER NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+                parent_id INTEGER REFERENCES comments(id) ON DELETE CASCADE,
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                text TEXT NOT NULL,
+                image TEXT,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            );
+            CREATE INDEX IF NOT EXISTS comments_post ON comments(post_id);
+            CREATE TABLE IF NOT EXISTS post_reactions (
+                post_id INTEGER NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                emoji TEXT NOT NULL,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (post_id, user_id)
+            );
+            CREATE TABLE IF NOT EXISTS comment_reactions (
+                comment_id INTEGER NOT NULL REFERENCES comments(id) ON DELETE CASCADE,
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                emoji TEXT NOT NULL,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (comment_id, user_id)
+            );
         """)
         add_column(conn, "users", "avatar", "TEXT")
         add_column(conn, "users", "cover", "TEXT")
@@ -109,6 +135,13 @@ def clean_text(text, max_length, what):
     if len(text) > max_length:
         raise HTTPException(400, f"{what} får vara högst {max_length} tecken")
     return text
+
+
+def require_row(conn, table, row_id, message):
+    row = conn.execute(f"SELECT * FROM {table} WHERE id = ?", (row_id,)).fetchone()
+    if row is None:
+        raise HTTPException(404, message)
+    return row
 
 
 def image_url(filename):
@@ -257,24 +290,76 @@ def me(user=Depends(current_user)):
     return user
 
 
+# ---------- Reaktioner ----------
+
+def reaction_summaries(conn, kind, ids, viewer_id):
+    """Räknar reaktionerna på flera inlägg (kind="post") eller kommentarer (kind="comment")."""
+    summaries = {i: {"counts": {}, "mine": None} for i in ids}
+    marks = ",".join("?" * len(summaries))
+    rows = conn.execute(
+        f"SELECT {kind}_id AS target, user_id, emoji FROM {kind}_reactions "
+        f"WHERE {kind}_id IN ({marks})",
+        list(summaries),
+    )
+    for row in rows:
+        summary = summaries[row["target"]]
+        summary["counts"][row["emoji"]] = summary["counts"].get(row["emoji"], 0) + 1
+        if row["user_id"] == viewer_id:
+            summary["mine"] = row["emoji"]
+    return summaries
+
+
+class Reaction(BaseModel):
+    emoji: str | None = None  # None tar bort din reaktion
+
+
+def set_reaction(kind, target_id, user_id, emoji):
+    """En reaktion per person: en ny ersätter den gamla."""
+    if emoji is not None and emoji not in REACTIONS:
+        raise HTTPException(400, "Okänd reaktion")
+    missing = "Inlägget finns inte" if kind == "post" else "Kommentaren finns inte"
+    with db() as conn:
+        require_row(conn, f"{kind}s", target_id, missing)
+        conn.execute(f"DELETE FROM {kind}_reactions WHERE {kind}_id = ? AND user_id = ?",
+                     (target_id, user_id))
+        if emoji:
+            conn.execute(f"INSERT INTO {kind}_reactions ({kind}_id, user_id, emoji) VALUES (?, ?, ?)",
+                         (target_id, user_id, emoji))
+        return reaction_summaries(conn, kind, [target_id], user_id)[target_id]
+
+
+@app.post("/api/posts/{post_id}/reaction")
+def react_to_post(post_id: int, data: Reaction, user=Depends(current_user)):
+    return set_reaction("post", post_id, user["id"], data.emoji)
+
+
+@app.post("/api/comments/{comment_id}/reaction")
+def react_to_comment(comment_id: int, data: Reaction, user=Depends(current_user)):
+    return set_reaction("comment", comment_id, user["id"], data.emoji)
+
+
 # ---------- Inlägg ----------
 
 POSTS_SQL = """
     SELECT posts.id AS post_id, posts.text, posts.image,
            strftime('%Y-%m-%dT%H:%M:%SZ', posts.created_at) AS created_at,
+           (SELECT COUNT(*) FROM comments WHERE comments.post_id = posts.id) AS comment_count,
            users.id, users.username, users.name, users.avatar
     FROM posts JOIN users ON users.id = posts.user_id
 """
 
 
-def post_to_dict(row):
-    return {
+def posts_to_dicts(conn, rows, viewer_id):
+    reactions = reaction_summaries(conn, "post", [row["post_id"] for row in rows], viewer_id)
+    return [{
         "id": row["post_id"],
         "text": row["text"],
         "image": image_url(row["image"]),
         "created_at": row["created_at"],
         "user": public_user(row),
-    }
+        "comment_count": row["comment_count"],
+        "reactions": reactions[row["post_id"]],
+    } for row in rows]
 
 
 @app.get("/api/posts")
@@ -282,7 +367,7 @@ def list_posts(author: str | None = None, user=Depends(current_user)):
     where, values = ("WHERE users.username = ? ", (author,)) if author else ("", ())
     with db() as conn:
         rows = conn.execute(POSTS_SQL + where + "ORDER BY posts.id DESC LIMIT 50", values).fetchall()
-    return [post_to_dict(row) for row in rows]
+        return posts_to_dicts(conn, rows, user["id"])
 
 
 @app.post("/api/posts", status_code=201)
@@ -298,7 +383,70 @@ def create_post(
             (user["id"], text, filename),
         ).lastrowid
         row = conn.execute(POSTS_SQL + "WHERE posts.id = ?", (post_id,)).fetchone()
-    return post_to_dict(row)
+        return posts_to_dicts(conn, [row], user["id"])[0]
+
+
+# ---------- Kommentarer och svar ----------
+
+COMMENTS_SQL = """
+    SELECT comments.id AS comment_id, comments.parent_id, comments.text, comments.image,
+           strftime('%Y-%m-%dT%H:%M:%SZ', comments.created_at) AS created_at,
+           users.id, users.username, users.name, users.avatar
+    FROM comments JOIN users ON users.id = comments.user_id
+"""
+
+
+def comments_to_dicts(conn, rows, viewer_id):
+    reactions = reaction_summaries(conn, "comment", [row["comment_id"] for row in rows], viewer_id)
+    return [{
+        "id": row["comment_id"],
+        "parent_id": row["parent_id"],
+        "text": row["text"],
+        "image": image_url(row["image"]),
+        "created_at": row["created_at"],
+        "user": public_user(row),
+        "reactions": reactions[row["comment_id"]],
+    } for row in rows]
+
+
+@app.get("/api/posts/{post_id}/comments")
+def list_comments(post_id: int, user=Depends(current_user)):
+    """Kommentarerna på ett inlägg, äldst först, med svaren under sin kommentar."""
+    with db() as conn:
+        require_row(conn, "posts", post_id, "Inlägget finns inte")
+        rows = conn.execute(
+            COMMENTS_SQL + "WHERE comments.post_id = ? ORDER BY comments.id", (post_id,)
+        ).fetchall()
+        comments = comments_to_dicts(conn, rows, user["id"])
+    threads = {c["id"]: c | {"replies": []} for c in comments if c["parent_id"] is None}
+    for comment in comments:
+        if comment["parent_id"] is not None:
+            threads[comment["parent_id"]]["replies"].append(comment)
+    return list(threads.values())
+
+
+@app.post("/api/posts/{post_id}/comments", status_code=201)
+def create_comment(
+    post_id: int,
+    text: str = Form(""),
+    parent_id: int | None = Form(None),
+    image: UploadFile | None = File(None),
+    user=Depends(current_user),
+):
+    with db() as conn:
+        require_row(conn, "posts", post_id, "Inlägget finns inte")
+        if parent_id is not None:
+            parent = require_row(conn, "comments", parent_id, "Kommentaren finns inte")
+            if parent["post_id"] != post_id:
+                raise HTTPException(404, "Kommentaren finns inte")
+            parent_id = parent["parent_id"] or parent_id  # svar på ett svar hamnar i samma tråd
+        text, filename = read_content(text, image, MAX_COMMENT_LENGTH, "Kommentaren")
+        comment_id = conn.execute(
+            "INSERT INTO comments (post_id, parent_id, user_id, text, image) VALUES (?, ?, ?, ?, ?)",
+            (post_id, parent_id, user["id"], text, filename),
+        ).lastrowid
+        row = conn.execute(COMMENTS_SQL + "WHERE comments.id = ?", (comment_id,)).fetchone()
+        return comments_to_dicts(conn, [row], user["id"])[0]
 
 
 # ---------- Händelser (stories) ----------

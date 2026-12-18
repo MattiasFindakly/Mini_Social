@@ -58,7 +58,7 @@ Varje steg får både funktion och webbsida, så att det går att testa i webbl�
 - [x] 1. Grund och konton: design, registrera, logga in och ut (hashade lösenord)
 - [x] 2. Inlägg: skriva med text och bild, och visa
 - [x] 3. Nytt upplägg, händelser, profil och sök
-- [ ] 4. Reaktioner, kommentarer och svar
+- [x] 4. Reaktioner, kommentarer och svar
 - [ ] 5. Ändra, ta bort och bygg vidare
 - [ ] 6. Vänner: förfrågningar, ta bort vän
 - [ ] 7. Flöde, Upptäck och Gillade
