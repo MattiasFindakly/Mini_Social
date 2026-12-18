@@ -1,13 +1,62 @@
-# Plan
+# Plan för Vimmel
 
-- [ ] Konton: registrera och logga in (hashade lösenord)
-- [ ] Inloggad användare: session eller token så sidan vet vem du är
-- [ ] Inlägg: skriva (bara inloggad) och visa
-- [ ] Gilla och kommentera
-- [ ] Vänskap: lägga till vän (åt båda hållen)
-- [ ] Flöde: vännernas inlägg, nyast först
-- [ ] Vänförslag: gemensamma vänner
-- [ ] Bottar: ett 20-tal påhittade användare med olika personligheter
-- [ ] Bottarna postar, gillar, kommenterar och blir vänner i bakgrunden (enkla regler, takt på några sekunder till minuter)
-- [ ] Webbsida: registrera, logga in, profil, flöde, skriv-ruta
-- [ ] Testdata: ytterligare 1000 påhittade användare för att se hur det skalar
+## Beslut
+
+**Utseende**
+- Namn: Vimmel. Ljust med lila som huvudfärg. Bara för datorskärm.
+- Meny till vänster, flöde i mitten, vänförslag till höger, stora kort som på Instagram.
+- Appen på svenska. De flesta bottar skriver svenska, några engelska.
+
+**Inlägg och reaktioner**
+- Egna bilder kan laddas upp i inlägg, kommentarer, tillägg, meddelanden, som profilbild och omslag.
+- Emoji-reaktioner (❤️ 😂 😮 😢 🔥) på inlägg och kommentarer, en per person. Emojis går även att skriva i text.
+- Kommentarer med svar.
+- Bygg vidare: andra lägger till text/bild i ett inlägg. Väljs per inlägg: ingen, vänner eller alla.
+  Ägaren kan alltid lägga till själv och ta bort andras tillägg.
+- Egna inlägg och kommentarer kan ändras och tas bort.
+- Sidan "Gillade" (inlägg man gett ❤️). Dold för andra tills man själv slår på det.
+
+**Vänner och flöde**
+- Vänförfrågan som måste accepteras.
+- Flödet visar vänners och egna inlägg, nyast först. Fliken "Upptäck" visar alla.
+- Vänförslag: gemensamma vänner först, sedan gemensamma intressen.
+
+**Profil**
+- Namn, profilbild, omslagsbild, beskrivning, intressen, humörstatus, vänner, inlägg.
+
+**Meddelanden**
+- Vänner chattar fritt. Andra hamnar under "Meddelandeförfrågningar".
+
+**Bottar**
+- Ett 20-tal, dramatiska och stökiga: gräl, skvaller (även om dig), blir ovänner och sams, milda svordomar.
+- Politiska debatter om riktiga ämnen (skatt, skola, klimat), utan riktiga partier eller politiker.
+- Bryr sig mycket om dig: reagerar snabbt, skickar vänförfrågningar och meddelanden.
+- Regelbaserade: i chatten svarar de på nyckelord med mallar.
+- Bilder ritas av appen.
+- Reglage i appen: pausa, lugnt, lagom, livligt.
+
+**Uppdatering**
+- Reaktioner, kommentarer, chatt och notiser uppdateras av sig själva.
+- Nya inlägg visas bakom knappen "X nya inlägg".
+
+**Teknik**
+- Användarnamn + lösenord. Man förblir inloggad (cookie).
+- Uppladdade bilder och databasen läggs inte i git.
+
+## Steg
+
+Varje steg får både funktion och webbsida, så att det går att testa i webbläsaren.
+
+- [ ] 1. Grund och konton: design, registrera, logga in och ut (hashade lösenord)
+- [ ] 2. Inlägg: skriva med text och bild, och visa
+- [ ] 3. Reaktioner, kommentarer och svar
+- [ ] 4. Ändra, ta bort och bygg vidare
+- [ ] 5. Profil: bilder, beskrivning, intressen, humör
+- [ ] 6. Vänner: sök personer, förfrågningar, ta bort vän
+- [ ] 7. Flöde, Upptäck och Gillade
+- [ ] 8. Vänförslag
+- [ ] 9. Bottar: 20 karaktärer med ritade bilder
+- [ ] 10. Bottarna lever i bakgrunden: tempo-reglage och drama
+- [ ] 11. Notiser och automatisk uppdatering
+- [ ] 12. Privata meddelanden
+- [ ] 13. Testdata: skript som lägger till (och tar bort) 1000 passiva användare
