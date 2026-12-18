@@ -124,7 +124,16 @@ fieldset { border: 0; padding: 0; margin: 0; }
 legend { font-size: 14px; font-weight: 600; padding: 0; margin-bottom: 8px; }
 .error { color: #c62848; margin: 0; font-size: 14px; }
 .error:empty { display: none; }
-.actions { display: flex; justify-content: space-between; gap: 8px; }
+.actions { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+label.inline { flex-direction: row; align-items: center; gap: 8px; color: var(--gra); }
+select {
+  padding: 8px 10px;
+  background: white;
+  border: 1px solid var(--kant);
+  border-radius: 10px;
+  font: inherit;
+  color: var(--text);
+}
 
 .preview { position: relative; }
 .preview img { display: block; width: 100%; max-height: 320px; object-fit: contain; background: var(--lila-ljus); border-radius: 10px; }
@@ -290,6 +299,66 @@ label.chip { cursor: pointer; }
 .comment-row { display: flex; align-items: center; gap: 8px; }
 .comment-row input { flex: 1; min-width: 0; }
 .comment-form .preview img { max-height: 160px; }
+
+/* Ändra och bygg vidare */
+.post-head { display: flex; align-items: center; gap: 4px; }
+.post-head .person { margin-right: auto; }
+.additions { display: flex; flex-direction: column; gap: 14px; margin-top: 16px; }
+.additions:empty { display: none; }
+.additions { margin-top: 0; }
+.addition + .addition { padding-top: 14px; border-top: 1px solid var(--kant); }
+.addition .post-text { margin-top: 8px; }
+.addition-image { display: block; max-width: 100%; max-height: 400px; margin-top: 8px; border-radius: 12px; }
+.addition-form { margin-top: 14px; }
+
+/* Har någon byggt vidare hamnar tilläggen överst, och originalet blir mindre under */
+.post:has(.addition) > .original {
+  margin-top: 16px;
+  padding: 14px;
+  background: var(--bakgrund);
+  border: 1px solid var(--kant);
+  border-radius: 12px;
+  font-size: 14px;
+}
+.post:has(.addition) > .original .avatar { width: 28px; height: 28px; font-size: 12px; }
+.post:has(.addition) > .original .post-text { margin-top: 10px; }
+.post:has(.addition) > .original .post-image {
+  width: 100%;
+  max-height: 220px;
+  margin: 10px 0 0;
+  border-radius: 10px;
+}
+.extend-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 12px; font-size: 13px; }
+.extend-row label { font-size: 13px; }
+.extend-row select { padding: 4px 8px; }
+.saved { color: #1c8a4a; font-weight: 600; }
+
+/* Vänner */
+.friendship { display: flex; align-items: center; gap: 10px; margin-top: 16px; }
+.friendship:empty { display: none; }
+.friendship .button { margin-top: 0; }
+.friends { margin-top: 16px; }
+.friend-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 12px; }
+.friend-list:empty { display: none; }
+.friend-list .person { min-width: 0; overflow-wrap: anywhere; }
+.request { padding: 8px 0; }
+.request .friendship { margin: 8px 0 0 48px; }
+.request .button { padding: 6px 12px; }
+.badge {
+  display: inline-grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: #e8356d;
+  color: white;
+  font-size: 12px;
+  font-weight: 700;
+}
+.dock-handle { position: relative; }
+.dock-handle .badge { position: absolute; top: 6px; left: 2px; }
+.post-links { display: flex; align-items: center; gap: 8px; margin-left: auto; }
 
 /* Profil */
 .profile { padding: 0; overflow: hidden; }

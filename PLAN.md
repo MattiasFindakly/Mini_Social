@@ -20,6 +20,8 @@
 - Kommentarer med svar.
 - Bygg vidare: andra lägger till text/bild i ett inlägg. Väljs per inlägg: ingen, vänner eller alla.
   Ägaren kan alltid lägga till själv och ta bort andras tillägg.
+  Valet syns och ändras direkt på det egna inlägget.
+  Tillägg visas ovanför originalet, nyast överst, och originalet blir mindre.
 - Egna inlägg och kommentarer kan ändras och tas bort.
 - Sidan "Gillade" (inlägg man gett ❤️). Dold för andra tills man själv slår på det.
 
@@ -59,8 +61,8 @@ Varje steg får både funktion och webbsida, så att det går att testa i webbl�
 - [x] 2. Inlägg: skriva med text och bild, och visa
 - [x] 3. Nytt upplägg, händelser, profil och sök
 - [x] 4. Reaktioner, kommentarer och svar
-- [ ] 5. Ändra, ta bort och bygg vidare
-- [ ] 6. Vänner: förfrågningar, ta bort vän
+- [x] 5. Ändra, ta bort och bygg vidare
+- [x] 6. Vänner: förfrågningar, ta bort vän, och valet "Vänner" för bygg vidare
 - [ ] 7. Flöde, Upptäck och Gillade
 - [ ] 8. Vänförslag
 - [ ] 9. Bottar: 20 karaktärer med ritade bilder

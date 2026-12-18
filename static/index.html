@@ -75,6 +75,13 @@
             <p class="error" role="alert"></p>
             <div class="actions">
               <button type="button" class="button secondary pick-image">📷 Bild</button>
+              <label class="inline">🧩 Det här får byggas på av:
+                <select name="extend">
+                  <option value="none">Ingen</option>
+                  <option value="friends">Vänner</option>
+                  <option value="all">Alla</option>
+                </select>
+              </label>
               <button class="button">Publicera</button>
             </div>
           </form>
@@ -95,7 +102,13 @@
               <p id="profile-bio" class="post-text"></p>
               <div id="profile-interests" class="chips"></div>
               <button type="button" id="edit-profile" class="button secondary">Redigera profil</button>
+              <div id="profile-friendship" class="friendship"></div>
             </div>
+          </section>
+          <section class="card friends">
+            <h3 id="friends-title"></h3>
+            <div id="friend-list" class="friend-list"></div>
+            <p id="no-friends" class="muted">Inga vänner än.</p>
           </section>
           <div id="profile-posts"></div>
           <p id="no-profile-posts" class="muted empty" hidden>Inga inlägg än.</p>
@@ -115,10 +128,10 @@
         <div class="dock-inner">
           <button type="button" data-panel="search">🔍 Sök</button>
           <button type="button" data-panel="messages">💬 Meddelanden</button>
-          <button type="button" data-panel="notifications">🔔 Aviseringar</button>
+          <button type="button" data-panel="notifications">🔔 Aviseringar <span class="badge" hidden></span></button>
         </div>
       </div>
-      <span class="dock-handle" aria-hidden="true">›</span>
+      <span class="dock-handle" aria-hidden="true">›<span class="badge" hidden></span></span>
     </nav>
 
     <aside id="drawer" class="card drawer" hidden>
@@ -130,6 +143,11 @@
         <input id="search-input" type="search" placeholder="Namn eller användarnamn" aria-label="Sök personer" autocomplete="off">
         <div id="search-results"></div>
         <p id="search-message" class="muted" hidden></p>
+      </div>
+      <div id="panel-notifications" hidden>
+        <div id="request-list"></div>
+        <p id="no-requests" class="muted">Inga vänförfrågningar.</p>
+        <p class="muted small">Fler aviseringar kommer i ett senare steg.</p>
       </div>
       <p id="panel-soon" class="muted" hidden></p>
     </aside>
@@ -168,6 +186,26 @@
       </div>
       <button type="button" id="viewer-prev" class="viewer-nav" aria-label="Föregående">‹</button>
       <button type="button" id="viewer-next" class="viewer-nav" aria-label="Nästa">›</button>
+    </dialog>
+
+    <dialog id="edit-dialog">
+      <form id="edit-form">
+        <h3 id="edit-title"></h3>
+        <textarea name="text" rows="5" aria-label="Text"></textarea>
+        <div class="preview" hidden>
+          <img alt="Förhandsvisning">
+          <button type="button" class="remove-image" aria-label="Ta bort bilden">✕</button>
+        </div>
+        <input type="file" name="image" accept="image/jpeg,image/png,image/gif,image/webp" hidden>
+        <p class="error" role="alert"></p>
+        <div class="actions">
+          <button type="button" class="button secondary pick-image">📷 Bild</button>
+          <span>
+            <button type="button" class="button secondary close">Avbryt</button>
+            <button class="button">Spara</button>
+          </span>
+        </div>
+      </form>
     </dialog>
 
     <dialog id="profile-dialog">
@@ -214,6 +252,22 @@
       </div>
       <input type="file" name="image" accept="image/jpeg,image/png,image/gif,image/webp" hidden>
       <p class="error" role="alert"></p>
+    </form>
+  </template>
+
+  <template id="addition-template">
+    <form class="addition-form">
+      <textarea name="text" rows="2" maxlength="5000" aria-label="Tillägg" placeholder="Bygg vidare på inlägget…"></textarea>
+      <div class="preview" hidden>
+        <img alt="Förhandsvisning">
+        <button type="button" class="remove-image" aria-label="Ta bort bilden">✕</button>
+      </div>
+      <input type="file" name="image" accept="image/jpeg,image/png,image/gif,image/webp" hidden>
+      <p class="error" role="alert"></p>
+      <div class="actions">
+        <button type="button" class="button secondary pick-image">📷 Bild</button>
+        <button class="button">Lägg till</button>
+      </div>
     </form>
   </template>
 

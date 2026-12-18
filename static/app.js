@@ -137,6 +137,53 @@ function setupImagePicker(form) {
 }
 
 const closeDialogs = () => document.querySelectorAll("dialog[open]").forEach((d) => d.close());
+const fromTemplate = (id) => $(id).content.firstElementChild.cloneNode(true);
+
+async function confirmDelete(question, path) {
+  if (!confirm(question)) return false;
+  try {
+    await api(path, undefined, "DELETE");
+    return true;
+  } catch (e) {
+    alert(e.message);
+    return false;
+  }
+}
+
+// ---------- Ändra ----------
+
+// Samma ruta används för inlägg, tillägg och kommentarer
+let editing = null;
+
+function showOriginalImage() {
+  if (!editing?.keepImage) return;
+  const preview = $("#edit-form .preview");
+  preview.querySelector("img").src = editing.original;
+  preview.hidden = false;
+}
+
+function openEditor({ title, path, item, maxLength, onSaved }) {
+  const form = $("#edit-form");
+  form.reset();
+  editing = { path, onSaved, original: item.image, keepImage: Boolean(item.image) };
+  $("#edit-title").textContent = title;
+  form.elements.text.maxLength = maxLength;
+  form.elements.text.value = item.text;
+  showOriginalImage();
+  $("#edit-dialog").showModal();
+}
+
+setupImagePicker($("#edit-form"));
+$("#edit-form .remove-image").addEventListener("click", () => (editing.keepImage = false));
+$("#edit-form input[type=file]").addEventListener("change", (event) => {
+  if (!event.target.files.length) showOriginalImage(); // för stor eller ångrad: visa den gamla igen
+});
+onSubmit($("#edit-form"), async (data) => {
+  if (!editing.keepImage) data.append("remove_image", "true");
+  const updated = await api(editing.path, data, "PUT");
+  $("#edit-dialog").close();
+  editing.onSaved(updated);
+});
 
 // ---------- Reaktioner och kommentarer ----------
 
@@ -179,7 +226,7 @@ function reactionBar(url, reactions, compact) {
 }
 
 function commentForm(post, parent, placeholder, onSent) {
-  const form = $("#comment-template").content.firstElementChild.cloneNode(true);
+  const form = fromTemplate("#comment-template");
   form.elements.text.placeholder = placeholder;
   setupImagePicker(form);
   onSubmit(form, async (data) => {
@@ -191,7 +238,7 @@ function commentForm(post, parent, placeholder, onSent) {
   return form;
 }
 
-function commentItem(comment, reply) {
+function commentItem(comment, reply, removed) {
   const item = el("div", "comment");
   const picture = el("a");
   picture.href = profileUrl(comment.user);
@@ -213,28 +260,49 @@ function commentItem(comment, reply) {
   }
   const meta = el("div", "comment-meta");
   meta.append(
-    el("span", "muted small", timeAgo(comment.created_at)),
+    el("span", "muted small", timeAgo(comment.created_at) + (comment.edited ? " · ändrad" : "")),
     button("link", "Svara", () => reply(comment)),
-    reactionBar(`comments/${comment.id}/reaction`, comment.reactions, true),
   );
+  if (comment.user.id === me.id) {
+    meta.append(
+      button("link", "Ändra", () => openEditor({
+        title: "Ändra kommentaren",
+        path: `comments/${comment.id}`,
+        item: comment,
+        maxLength: 1000,
+        onSaved: (updated) => item.replaceWith(commentItem(updated, reply, removed)),
+      })),
+      button("link", "Ta bort", async () => {
+        if (await confirmDelete("Ta bort kommentaren? Svaren försvinner också.", `comments/${comment.id}`)) {
+          removed(item);
+        }
+      }),
+    );
+  }
+  meta.append(reactionBar(`comments/${comment.id}/reaction`, comment.reactions, true));
   body.append(meta);
   item.append(picture, body);
   return item;
 }
 
-// En kommentar med sina svar
-function commentThread(post, comment, added) {
+// En kommentar med sina svar. changed(n) säger att antalet kommentarer ändrats med n.
+function commentThread(post, comment, changed) {
   const thread = el("div", "thread");
   const replies = el("div", "replies");
   let form = null;
 
+  const replyItem = (answer) => commentItem(answer, reply, (item) => {
+    item.remove();
+    changed(-1);
+  });
+
   function reply(to) {
     if (!form) {
       form = commentForm(post, comment, "", (answer) => {
-        replies.append(commentItem(answer, reply));
+        replies.append(replyItem(answer));
         form.remove();
         form = null;
-        added();
+        changed(1);
       });
       thread.append(form);
     }
@@ -242,13 +310,18 @@ function commentThread(post, comment, added) {
     input.placeholder = `Svara ${to.user.name}…`;
     // Svar på ett svar börjar med @namn, så man ser vem det gäller
     if (/^(@\S+ )?$/.test(input.value)) {
-      input.value = to !== comment && to.user.id !== me.id ? `@${to.user.username} ` : "";
+      input.value = to.id !== comment.id && to.user.id !== me.id ? `@${to.user.username} ` : "";
     }
     input.focus();
   }
 
-  replies.append(...(comment.replies ?? []).map((r) => commentItem(r, reply)));
-  thread.append(commentItem(comment, reply), replies);
+  replies.append(...(comment.replies ?? []).map(replyItem));
+  const top = commentItem(comment, reply, () => {
+    const count = thread.querySelectorAll(".comment").length;
+    thread.remove();
+    changed(-count);
+  });
+  thread.append(top, replies);
   return thread;
 }
 
@@ -262,8 +335,8 @@ function commentToggle(post, section) {
     toggle.textContent = count ? `💬 ${count} ${count === 1 ? "kommentar" : "kommentarer"}` : "💬 Kommentera";
   }
 
-  function added() {
-    count += 1;
+  function changed(n) {
+    count += n;
     label();
   }
 
@@ -278,10 +351,10 @@ function commentToggle(post, section) {
       count = comments.reduce((sum, c) => sum + 1 + c.replies.length, 0);
       label();
       const list = el("div", "threads");
-      list.append(...comments.map((c) => commentThread(post, c, added)));
+      list.append(...comments.map((c) => commentThread(post, c, changed)));
       const form = commentForm(post, null, "Skriv en kommentar", (comment) => {
-        list.append(commentThread(post, comment, added));
-        added();
+        list.append(commentThread(post, comment, changed));
+        changed(1);
       });
       section.replaceChildren(list, form);
       section.hidden = false;
@@ -296,22 +369,149 @@ function commentToggle(post, section) {
   return toggle;
 }
 
+// ---------- Bygg vidare ----------
+
+// Ett tillägg visas inne i inlägget, med namnet på den som skrev det
+function additionItem(post, addition) {
+  const item = el("div", "addition");
+  const when = `byggde vidare · ${timeAgo(addition.created_at)}${addition.edited ? " · ändrat" : ""}`;
+  item.append(person(addition.user, when));
+  if (addition.text) item.append(el("p", "post-text", addition.text));
+  if (addition.image) {
+    const image = el("img", "addition-image");
+    image.src = addition.image;
+    image.alt = "Bild i tillägget";
+    item.append(image);
+  }
+
+  const tools = el("div", "comment-meta");
+  if (addition.user.id === me.id) {
+    tools.append(button("link", "Ändra", () => openEditor({
+      title: "Ändra tillägget",
+      path: `additions/${addition.id}`,
+      item: addition,
+      maxLength: 5000,
+      onSaved: (updated) => item.replaceWith(additionItem(post, updated)),
+    })));
+  }
+  // Den som äger inlägget får ta bort andras tillägg
+  if (addition.user.id === me.id || post.user.id === me.id) {
+    tools.append(button("link", "Ta bort", async () => {
+      if (await confirmDelete("Ta bort tillägget?", `additions/${addition.id}`)) item.remove();
+    }));
+  }
+  item.append(tools);
+  return item;
+}
+
+function additionToggle(post, list, actions) {
+  let form = null;
+  return button("link add-on", "🧩 Bygg vidare", () => {
+    if (form) {
+      form.hidden = !form.hidden;
+    } else {
+      form = fromTemplate("#addition-template");
+      setupImagePicker(form);
+      onSubmit(form, async (data) => {
+        const addition = await api(`posts/${post.id}/additions`, data);
+        form.reset();
+        form.hidden = true;
+        const item = additionItem(post, addition);
+        list.prepend(item); // nyast överst
+        item.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      });
+      actions.before(form);
+    }
+    if (!form.hidden) form.elements.text.focus();
+  });
+}
+
 // ---------- Inlägg ----------
+
+function updateEmptyTexts() {
+  $("#no-posts").hidden = $("#posts").childElementCount > 0;
+  $("#no-profile-posts").hidden = $("#profile-posts").childElementCount > 0;
+}
+
+// Valet direkt på det egna inlägget, sparas så fort man ändrar det
+function extendRow(post) {
+  const row = el("div", "extend-row");
+  const label = el("label", "inline", "🧩 Får byggas på av:");
+  const select = el("select");
+  for (const [value, text] of [["none", "Ingen"], ["friends", "Vänner"], ["all", "Alla"]]) {
+    const option = el("option", "", text);
+    option.value = value;
+    select.append(option);
+  }
+  select.value = post.extend;
+  label.append(select);
+  const saved = el("span", "saved");
+  select.addEventListener("change", async () => {
+    saved.textContent = "";
+    try {
+      await api(`posts/${post.id}/extend`, { extend: select.value }, "PUT");
+      post.extend = select.value;
+      saved.textContent = "Sparat ✓";
+    } catch (e) {
+      select.value = post.extend;
+      alert(e.message);
+    }
+  });
+  row.append(saved, label);
+  return row;
+}
 
 function postCard(post) {
   const card = el("article", "card post");
-  card.append(person(post.user, `@${post.user.username} · ${timeAgo(post.created_at)}`));
-  if (post.text) card.append(el("p", "post-text", post.text));
+  const mine = post.user.id === me.id;
+
+  const additions = el("div", "additions");
+  additions.append(...post.additions.map((a) => additionItem(post, a)).reverse());
+  const original = el("div", "original");
+
+  const head = el("div", "post-head");
+  let subtitle = `@${post.user.username} · ${timeAgo(post.created_at)}`;
+  if (post.edited) subtitle += " · ändrat";
+  if (!mine && post.extend !== "none") {
+    subtitle += ` · 🧩 öppet för ${post.extend === "all" ? "alla" : "vänner"}`;
+  }
+  head.append(person(post.user, subtitle));
+  if (mine) {
+    const edit = button("icon-button edit", "✏️", () => openEditor({
+      title: "Ändra inlägget",
+      path: `posts/${post.id}`,
+      item: post,
+      maxLength: 5000,
+      onSaved: (updated) => card.replaceWith(postCard(updated)),
+    }));
+    edit.setAttribute("aria-label", "Ändra inlägget");
+    const remove = button("icon-button delete", "🗑", async () => {
+      const question = "Ta bort inlägget? Kommentarer och tillägg försvinner också.";
+      if (!(await confirmDelete(question, `posts/${post.id}`))) return;
+      card.remove();
+      updateEmptyTexts();
+    });
+    remove.setAttribute("aria-label", "Ta bort inlägget");
+    head.append(edit, remove);
+  }
+  original.append(head);
+  if (post.text) original.append(el("p", "post-text", post.text));
   if (post.image) {
     const image = el("img", "post-image");
     image.src = post.image;
     image.alt = "Bild i inlägget";
-    card.append(image);
+    original.append(image);
   }
+  if (mine) original.append(extendRow(post));
+  card.append(additions, original);
+
   const actions = el("div", "post-actions");
   const comments = el("div", "comments");
   comments.hidden = true;
-  actions.append(reactionBar(`posts/${post.id}/reaction`, post.reactions), commentToggle(post, comments));
+  const links = el("span", "post-links");
+  if (post.can_extend) links.append(additionToggle(post, additions, actions));
+  links.append(commentToggle(post, comments));
+  actions.append(reactionBar(`posts/${post.id}/reaction`, post.reactions), links);
   card.append(actions, comments);
   return card;
 }
@@ -444,6 +644,65 @@ onSubmit($("#story-form"), async (data) => {
   await loadStories();
 });
 
+// ---------- Vänner ----------
+
+// Knapparna beror på hur ni känner varandra just nu
+function friendButtons(user, status) {
+  const action = (text, method, style = "") =>
+    button(`button ${style}`, text, () => setFriendship(user, method));
+  if (status === "none") return [action("➕ Lägg till vän", "POST")];
+  if (status === "sent") {
+    return [el("span", "muted", "Vänförfrågan skickad"), action("Ångra", "DELETE", "secondary")];
+  }
+  if (status === "received") return [action("Acceptera", "POST"), action("Neka", "DELETE", "secondary")];
+  if (status === "friends") {
+    const unfriend = button("button secondary", "Ta bort vän", () => {
+      if (confirm(`Ta bort ${user.name} som vän?`)) setFriendship(user, "DELETE");
+    });
+    return [el("span", "chip", "✓ Vänner"), unfriend];
+  }
+  return [];
+}
+
+// POST = lägg till eller acceptera, DELETE = ta bort, neka eller ångra
+async function setFriendship(user, method) {
+  try {
+    await api(`friends/${user.username}`, {}, method);
+  } catch (e) {
+    alert(e.message);
+  }
+  if (!me) return;
+  loadRequests();
+  const username = profileInAddress();
+  if (username) loadProfile(username);
+  else loadPosts();
+}
+
+function renderRequests(users) {
+  $("#request-list").replaceChildren(...users.map((user) => {
+    const row = el("div", "request");
+    const buttons = el("div", "friendship");
+    buttons.append(...friendButtons(user, "received"));
+    row.append(person(user, "vill bli din vän"), buttons);
+    return row;
+  }));
+  $("#no-requests").hidden = users.length > 0;
+  for (const badge of document.querySelectorAll(".badge")) {
+    badge.textContent = users.length;
+    badge.hidden = users.length === 0;
+  }
+}
+
+async function loadRequests() {
+  const current = view;
+  try {
+    const users = await api("friend-requests");
+    if (current === view) renderRequests(users);
+  } catch {
+    // syns ändå nästa gång man byter sida
+  }
+}
+
 // ---------- Profil ----------
 
 async function loadProfile(username) {
@@ -474,6 +733,10 @@ function renderProfile(data) {
   $("#profile-bio").textContent = data.bio;
   $("#profile-interests").replaceChildren(...data.interests.map((i) => el("span", "chip", i)));
   $("#edit-profile").hidden = !data.is_me;
+  $("#profile-friendship").replaceChildren(...friendButtons(data, data.friend_status));
+  $("#friends-title").textContent = `Vänner (${data.friends.length})`;
+  $("#friend-list").replaceChildren(...data.friends.map((friend) => person(friend, `@${friend.username}`)));
+  $("#no-friends").hidden = data.friends.length > 0;
 }
 
 $("#edit-profile").addEventListener("click", () => {
@@ -511,11 +774,13 @@ function openDrawer(panel) {
   openPanel = panel;
   $("#drawer-title").textContent = PANELS[panel];
   $("#panel-search").hidden = panel !== "search";
-  $("#panel-soon").hidden = panel === "search";
+  $("#panel-notifications").hidden = panel !== "notifications";
+  $("#panel-soon").hidden = panel !== "messages";
   $("#panel-soon").textContent = `${PANELS[panel]} kommer i ett senare steg.`;
   $("#drawer").hidden = false;
   $("#dock").classList.add("open");
   if (panel === "search") $("#search-input").focus();
+  if (panel === "notifications") loadRequests();
 }
 
 function closeDrawer() {
@@ -562,6 +827,9 @@ for (const tab of document.querySelectorAll("#dock button")) {
 }
 $("#drawer-close").addEventListener("click", closeDrawer);
 $("#search-results").addEventListener("click", closeDrawer);
+$("#request-list").addEventListener("click", (event) => {
+  if (event.target.closest("a")) closeDrawer();
+});
 document.addEventListener("click", (event) => {
   if (!event.target.closest("#drawer, #dock")) closeDrawer();
 });
@@ -571,13 +839,16 @@ document.addEventListener("keydown", (event) => {
 
 // ---------- Sidbyten och in-/utloggning ----------
 
+const profileInAddress = () => location.hash.match(/^#\/u\/([a-z0-9_.]+)$/)?.[1];
+
 // Adressen bestämmer vad som visas: #/u/namn är en profil, allt annat startsidan
 function route() {
   if (!me) return;
   view += 1;
   closeDrawer();
   closeDialogs();
-  const username = location.hash.match(/^#\/u\/([a-z0-9_.]+)$/)?.[1];
+  const username = profileInAddress();
+  loadRequests();
   $("#home").hidden = Boolean(username);
   $("#profile-error").hidden = true;
   if (username) {
@@ -614,8 +885,9 @@ function showAuth() {
   closeDrawer();
   closeDialogs();
   clearSearch();
+  renderRequests([]);
   document.querySelectorAll("#app form").forEach((form) => form.reset());
-  for (const id of ["#stories", "#posts", "#profile-posts"]) $(id).replaceChildren();
+  for (const id of ["#stories", "#posts", "#profile-posts", "#friend-list"]) $(id).replaceChildren();
   $("#no-posts").hidden = true;
   $("#profile").hidden = true;
   $("#app").hidden = true;

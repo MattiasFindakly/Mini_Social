@@ -24,6 +24,7 @@ MAX_BIO_LENGTH = 300
 MAX_MOOD_LENGTH = 60
 MAX_COMMENT_LENGTH = 1000
 REACTIONS = ["❤️", "😂", "😮", "😢", "🔥"]
+EXTEND_CHOICES = ["none", "friends", "all"]  # vem får bygga vidare
 INTERESTS = ["Mat", "Fika", "Gaming", "Träning", "Musik", "Film", "Djur",
              "Resor", "Mode", "Böcker", "Foto", "Natur", "Teknik", "Politik"]
 
@@ -104,7 +105,29 @@ def init_db():
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 PRIMARY KEY (comment_id, user_id)
             );
+            CREATE TABLE IF NOT EXISTS additions (
+                id INTEGER PRIMARY KEY,
+                post_id INTEGER NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                text TEXT NOT NULL,
+                image TEXT,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                edited_at TEXT
+            );
+            CREATE TABLE IF NOT EXISTS friendships (
+                from_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                to_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                accepted INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (from_id, to_id)
+            );
+            -- Högst en rad per par, oavsett vem som frågade
+            CREATE UNIQUE INDEX IF NOT EXISTS friendships_pair
+                ON friendships (min(from_id, to_id), max(from_id, to_id));
         """)
+        add_column(conn, "posts", "extend", "TEXT NOT NULL DEFAULT 'none'")
+        add_column(conn, "posts", "edited_at", "TEXT")
+        add_column(conn, "comments", "edited_at", "TEXT")
         add_column(conn, "users", "avatar", "TEXT")
         add_column(conn, "users", "cover", "TEXT")
         add_column(conn, "users", "bio", "TEXT NOT NULL DEFAULT ''")
@@ -142,6 +165,18 @@ def require_row(conn, table, row_id, message):
     if row is None:
         raise HTTPException(404, message)
     return row
+
+
+def require_own(conn, table, row_id, user_id, missing):
+    row = require_row(conn, table, row_id, missing)
+    if row["user_id"] != user_id:
+        raise HTTPException(403, "Du kan bara ändra och ta bort dina egna")
+    return row
+
+
+def check_extend(extend):
+    if extend not in EXTEND_CHOICES:
+        raise HTTPException(400, "Okänt val för vem som får bygga vidare")
 
 
 def image_url(filename):
@@ -204,6 +239,27 @@ def read_content(text, image, max_length, what):
         raise HTTPException(400, "Skriv något eller välj en bild")
     filename = write_image(read_image(image)) if has_file(image) else None
     return text, filename
+
+
+def delete_images(rows):
+    for row in rows:
+        delete_image(row["image"])
+
+
+def edit_content(conn, table, row, text, image, remove_image, max_length, what):
+    """Ändrar text och bild. Returnerar den gamla bilden om den ska raderas."""
+    text = clean_text(text, max_length, what)
+    new_image = read_image(image) if has_file(image) else None
+    kept = None if remove_image else row["image"]
+    if not text and not new_image and not kept:
+        raise HTTPException(400, "Skriv något eller välj en bild")
+    filename = write_image(new_image) if new_image else kept
+    if (text, filename) != (row["text"], row["image"]):
+        conn.execute(
+            f"UPDATE {table} SET text = ?, image = ?, edited_at = CURRENT_TIMESTAMP WHERE id = ?",
+            (text, filename, row["id"]),
+        )
+    return row["image"] if filename != row["image"] else None
 
 
 # ---------- Inloggning ----------
@@ -290,6 +346,90 @@ def me(user=Depends(current_user)):
     return user
 
 
+# ---------- Vänner ----------
+
+def user_by_name(conn, username):
+    row = conn.execute("SELECT * FROM users WHERE username = ?", (username,)).fetchone()
+    if row is None:
+        raise HTTPException(404, "Användaren finns inte")
+    return row
+
+
+def friendship(conn, a, b):
+    """Raden mellan två personer, oavsett vem som skickade förfrågan."""
+    return conn.execute(
+        "SELECT * FROM friendships WHERE (from_id = ? AND to_id = ?) OR (from_id = ? AND to_id = ?)",
+        (a, b, b, a),
+    ).fetchone()
+
+
+def friend_status(conn, viewer_id, other_id):
+    """me, none, sent (du har frågat), received (de har frågat) eller friends."""
+    if viewer_id == other_id:
+        return "me"
+    row = friendship(conn, viewer_id, other_id)
+    if row is None:
+        return "none"
+    if row["accepted"]:
+        return "friends"
+    return "sent" if row["from_id"] == viewer_id else "received"
+
+
+def friends_of(conn, user_id):
+    return conn.execute(
+        "SELECT users.* FROM friendships JOIN users "
+        "ON users.id = CASE WHEN from_id = :id THEN to_id ELSE from_id END "
+        "WHERE accepted AND :id IN (from_id, to_id) ORDER BY users.name",
+        {"id": user_id},
+    ).fetchall()
+
+
+def may_extend(owner_id, extend, user_id, friend_ids):
+    """Får user_id bygga vidare på ett inlägg som ägs av owner_id?"""
+    return (user_id == owner_id or extend == "all"
+            or (extend == "friends" and owner_id in friend_ids))
+
+
+@app.post("/api/friends/{username}")
+def add_friend(username: str, user=Depends(current_user)):
+    """Skickar en förfrågan, eller accepterar om den andra redan har frågat."""
+    with db() as conn:
+        other = user_by_name(conn, username)
+        if other["id"] == user["id"]:
+            raise HTTPException(400, "Du kan inte bli vän med dig själv")
+        row = friendship(conn, user["id"], other["id"])
+        if row is None:
+            conn.execute("INSERT INTO friendships (from_id, to_id) VALUES (?, ?)",
+                         (user["id"], other["id"]))
+        elif row["to_id"] == user["id"]:
+            conn.execute("UPDATE friendships SET accepted = 1 WHERE from_id = ? AND to_id = ?",
+                         (other["id"], user["id"]))
+        return {"friend_status": friend_status(conn, user["id"], other["id"])}
+
+
+@app.delete("/api/friends/{username}")
+def remove_friend(username: str, user=Depends(current_user)):
+    """Tar bort en vän, nekar en förfrågan eller ångrar din egen."""
+    with db() as conn:
+        other = user_by_name(conn, username)
+        conn.execute(
+            "DELETE FROM friendships WHERE (from_id = ? AND to_id = ?) OR (from_id = ? AND to_id = ?)",
+            (user["id"], other["id"], other["id"], user["id"]),
+        )
+    return {"friend_status": "none"}
+
+
+@app.get("/api/friend-requests")
+def friend_requests(user=Depends(current_user)):
+    with db() as conn:
+        rows = conn.execute(
+            "SELECT users.* FROM friendships JOIN users ON users.id = friendships.from_id "
+            "WHERE friendships.to_id = ? AND NOT accepted ORDER BY friendships.created_at DESC",
+            (user["id"],),
+        ).fetchall()
+    return [public_user(row) for row in rows]
+
+
 # ---------- Reaktioner ----------
 
 def reaction_summaries(conn, kind, ids, viewer_id):
@@ -341,7 +481,7 @@ def react_to_comment(comment_id: int, data: Reaction, user=Depends(current_user)
 # ---------- Inlägg ----------
 
 POSTS_SQL = """
-    SELECT posts.id AS post_id, posts.text, posts.image,
+    SELECT posts.id AS post_id, posts.text, posts.image, posts.extend, posts.edited_at,
            strftime('%Y-%m-%dT%H:%M:%SZ', posts.created_at) AS created_at,
            (SELECT COUNT(*) FROM comments WHERE comments.post_id = posts.id) AS comment_count,
            users.id, users.username, users.name, users.avatar
@@ -349,8 +489,40 @@ POSTS_SQL = """
 """
 
 
+ADDITIONS_SQL = """
+    SELECT additions.id AS addition_id, additions.post_id, additions.text, additions.image,
+           additions.edited_at, strftime('%Y-%m-%dT%H:%M:%SZ', additions.created_at) AS created_at,
+           users.id, users.username, users.name, users.avatar
+    FROM additions JOIN users ON users.id = additions.user_id
+"""
+
+
+def addition_to_dict(row):
+    return {
+        "id": row["addition_id"],
+        "text": row["text"],
+        "image": image_url(row["image"]),
+        "created_at": row["created_at"],
+        "edited": row["edited_at"] is not None,
+        "user": public_user(row),
+    }
+
+
+def additions_for(conn, post_ids):
+    additions = {i: [] for i in post_ids}
+    marks = ",".join("?" * len(additions))
+    for row in conn.execute(
+        ADDITIONS_SQL + f"WHERE additions.post_id IN ({marks}) ORDER BY additions.id", list(additions)
+    ):
+        additions[row["post_id"]].append(addition_to_dict(row))
+    return additions
+
+
 def posts_to_dicts(conn, rows, viewer_id):
-    reactions = reaction_summaries(conn, "post", [row["post_id"] for row in rows], viewer_id)
+    ids = [row["post_id"] for row in rows]
+    reactions = reaction_summaries(conn, "post", ids, viewer_id)
+    additions = additions_for(conn, ids)
+    friend_ids = {row["id"] for row in friends_of(conn, viewer_id)}
     return [{
         "id": row["post_id"],
         "text": row["text"],
@@ -359,6 +531,10 @@ def posts_to_dicts(conn, rows, viewer_id):
         "user": public_user(row),
         "comment_count": row["comment_count"],
         "reactions": reactions[row["post_id"]],
+        "extend": row["extend"],
+        "can_extend": may_extend(row["id"], row["extend"], viewer_id, friend_ids),
+        "edited": row["edited_at"] is not None,
+        "additions": additions[row["post_id"]],
     } for row in rows]
 
 
@@ -374,22 +550,125 @@ def list_posts(author: str | None = None, user=Depends(current_user)):
 def create_post(
     text: str = Form(""),
     image: UploadFile | None = File(None),
+    extend: str = Form("none"),
     user=Depends(current_user),
 ):
+    check_extend(extend)
     text, filename = read_content(text, image, MAX_POST_LENGTH, "Inlägget")
     with db() as conn:
         post_id = conn.execute(
-            "INSERT INTO posts (user_id, text, image) VALUES (?, ?, ?)",
-            (user["id"], text, filename),
+            "INSERT INTO posts (user_id, text, image, extend) VALUES (?, ?, ?, ?)",
+            (user["id"], text, filename, extend),
         ).lastrowid
         row = conn.execute(POSTS_SQL + "WHERE posts.id = ?", (post_id,)).fetchone()
         return posts_to_dicts(conn, [row], user["id"])[0]
 
 
+@app.put("/api/posts/{post_id}")
+def edit_post(
+    post_id: int,
+    text: str = Form(""),
+    image: UploadFile | None = File(None),
+    remove_image: bool = Form(False),
+    user=Depends(current_user),
+):
+    with db() as conn:
+        post = require_own(conn, "posts", post_id, user["id"], "Inlägget finns inte")
+        old_image = edit_content(conn, "posts", post, text, image, remove_image, MAX_POST_LENGTH, "Inlägget")
+        row = conn.execute(POSTS_SQL + "WHERE posts.id = ?", (post_id,)).fetchone()
+        result = posts_to_dicts(conn, [row], user["id"])[0]
+    delete_image(old_image)
+    return result
+
+
+class Extend(BaseModel):
+    extend: str
+
+
+@app.put("/api/posts/{post_id}/extend")
+def set_extend(post_id: int, data: Extend, user=Depends(current_user)):
+    """Ändrar vem som får bygga vidare, utan att röra text eller bild."""
+    check_extend(data.extend)
+    with db() as conn:
+        require_own(conn, "posts", post_id, user["id"], "Inlägget finns inte")
+        conn.execute("UPDATE posts SET extend = ? WHERE id = ?", (data.extend, post_id))
+    return {"extend": data.extend}
+
+
+@app.delete("/api/posts/{post_id}")
+def delete_post(post_id: int, user=Depends(current_user)):
+    with db() as conn:
+        require_own(conn, "posts", post_id, user["id"], "Inlägget finns inte")
+        images = conn.execute(
+            "SELECT image FROM posts WHERE id = :id "
+            "UNION ALL SELECT image FROM comments WHERE post_id = :id "
+            "UNION ALL SELECT image FROM additions WHERE post_id = :id",
+            {"id": post_id},
+        ).fetchall()
+        # Kommentarer, reaktioner och tillägg följer med (ON DELETE CASCADE)
+        conn.execute("DELETE FROM posts WHERE id = ?", (post_id,))
+    delete_images(images)
+    return {"ok": True}
+
+
+# ---------- Bygg vidare ----------
+
+@app.post("/api/posts/{post_id}/additions", status_code=201)
+def create_addition(
+    post_id: int,
+    text: str = Form(""),
+    image: UploadFile | None = File(None),
+    user=Depends(current_user),
+):
+    with db() as conn:
+        post = require_row(conn, "posts", post_id, "Inlägget finns inte")
+        friend_ids = {row["id"] for row in friends_of(conn, user["id"])}
+        if not may_extend(post["user_id"], post["extend"], user["id"], friend_ids):
+            raise HTTPException(403, "Du får inte bygga vidare på det här inlägget")
+        text, filename = read_content(text, image, MAX_POST_LENGTH, "Tillägget")
+        addition_id = conn.execute(
+            "INSERT INTO additions (post_id, user_id, text, image) VALUES (?, ?, ?, ?)",
+            (post_id, user["id"], text, filename),
+        ).lastrowid
+        row = conn.execute(ADDITIONS_SQL + "WHERE additions.id = ?", (addition_id,)).fetchone()
+        return addition_to_dict(row)
+
+
+@app.put("/api/additions/{addition_id}")
+def edit_addition(
+    addition_id: int,
+    text: str = Form(""),
+    image: UploadFile | None = File(None),
+    remove_image: bool = Form(False),
+    user=Depends(current_user),
+):
+    with db() as conn:
+        addition = require_own(conn, "additions", addition_id, user["id"], "Tillägget finns inte")
+        old_image = edit_content(conn, "additions", addition, text, image, remove_image,
+                                 MAX_POST_LENGTH, "Tillägget")
+        row = conn.execute(ADDITIONS_SQL + "WHERE additions.id = ?", (addition_id,)).fetchone()
+        result = addition_to_dict(row)
+    delete_image(old_image)
+    return result
+
+
+@app.delete("/api/additions/{addition_id}")
+def delete_addition(addition_id: int, user=Depends(current_user)):
+    """Tas bort av den som skrev tillägget, eller av den som äger inlägget."""
+    with db() as conn:
+        addition = require_row(conn, "additions", addition_id, "Tillägget finns inte")
+        post = require_row(conn, "posts", addition["post_id"], "Inlägget finns inte")
+        if user["id"] not in (addition["user_id"], post["user_id"]):
+            raise HTTPException(403, "Du får inte ta bort det här tillägget")
+        conn.execute("DELETE FROM additions WHERE id = ?", (addition_id,))
+    delete_image(addition["image"])
+    return {"ok": True}
+
+
 # ---------- Kommentarer och svar ----------
 
 COMMENTS_SQL = """
-    SELECT comments.id AS comment_id, comments.parent_id, comments.text, comments.image,
+    SELECT comments.id AS comment_id, comments.parent_id, comments.text, comments.image, comments.edited_at,
            strftime('%Y-%m-%dT%H:%M:%SZ', comments.created_at) AS created_at,
            users.id, users.username, users.name, users.avatar
     FROM comments JOIN users ON users.id = comments.user_id
@@ -406,6 +685,7 @@ def comments_to_dicts(conn, rows, viewer_id):
         "created_at": row["created_at"],
         "user": public_user(row),
         "reactions": reactions[row["comment_id"]],
+        "edited": row["edited_at"] is not None,
     } for row in rows]
 
 
@@ -447,6 +727,36 @@ def create_comment(
         ).lastrowid
         row = conn.execute(COMMENTS_SQL + "WHERE comments.id = ?", (comment_id,)).fetchone()
         return comments_to_dicts(conn, [row], user["id"])[0]
+
+
+@app.put("/api/comments/{comment_id}")
+def edit_comment(
+    comment_id: int,
+    text: str = Form(""),
+    image: UploadFile | None = File(None),
+    remove_image: bool = Form(False),
+    user=Depends(current_user),
+):
+    with db() as conn:
+        comment = require_own(conn, "comments", comment_id, user["id"], "Kommentaren finns inte")
+        old_image = edit_content(conn, "comments", comment, text, image, remove_image,
+                                 MAX_COMMENT_LENGTH, "Kommentaren")
+        row = conn.execute(COMMENTS_SQL + "WHERE comments.id = ?", (comment_id,)).fetchone()
+        result = comments_to_dicts(conn, [row], user["id"])[0]
+    delete_image(old_image)
+    return result
+
+
+@app.delete("/api/comments/{comment_id}")
+def delete_comment(comment_id: int, user=Depends(current_user)):
+    with db() as conn:
+        require_own(conn, "comments", comment_id, user["id"], "Kommentaren finns inte")
+        images = conn.execute(
+            "SELECT image FROM comments WHERE id = ? OR parent_id = ?", (comment_id, comment_id)
+        ).fetchall()
+        conn.execute("DELETE FROM comments WHERE id = ?", (comment_id,))  # svaren följer med
+    delete_images(images)
+    return {"ok": True}
 
 
 # ---------- Händelser (stories) ----------
@@ -510,13 +820,15 @@ def delete_story(story_id: int, user=Depends(current_user)):
 
 # ---------- Profil och sök ----------
 
-def profile_to_dict(row, viewer):
+def profile_to_dict(conn, row, viewer):
     profile = public_user(row) | {
         "cover": image_url(row["cover"]),
         "bio": row["bio"],
         "mood": row["mood"],
         "interests": row["interests"].split(",") if row["interests"] else [],
         "is_me": row["id"] == viewer["id"],
+        "friend_status": friend_status(conn, viewer["id"], row["id"]),
+        "friends": [public_user(friend) for friend in friends_of(conn, row["id"])],
     }
     if profile["is_me"]:
         profile["interest_options"] = INTERESTS
@@ -526,10 +838,7 @@ def profile_to_dict(row, viewer):
 @app.get("/api/users/{username}")
 def get_profile(username: str, user=Depends(current_user)):
     with db() as conn:
-        row = conn.execute("SELECT * FROM users WHERE username = ?", (username,)).fetchone()
-    if row is None:
-        raise HTTPException(404, "Användaren finns inte")
-    return profile_to_dict(row, user)
+        return profile_to_dict(conn, user_by_name(conn, username), user)
 
 
 @app.post("/api/profile")
@@ -559,9 +868,10 @@ def update_profile(
         for column, image in images.items():
             conn.execute(f"UPDATE users SET {column} = ? WHERE id = ?", (write_image(image), user["id"]))
         row = conn.execute("SELECT * FROM users WHERE id = ?", (user["id"],)).fetchone()
+        result = profile_to_dict(conn, row, user)
     for column in images:
         delete_image(old[column])
-    return profile_to_dict(row, user)
+    return result
 
 
 @app.get("/api/search")
