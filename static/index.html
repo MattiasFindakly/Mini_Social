@@ -171,9 +171,11 @@
         <p id="search-message" class="muted" hidden></p>
       </div>
       <div id="panel-notifications" hidden>
+        <button type="button" id="sound-toggle" class="link"></button>
         <div id="request-list"></div>
         <p id="no-requests" class="muted">Inga vänförfrågningar.</p>
-        <p class="muted small">Fler aviseringar kommer i ett senare steg.</p>
+        <div id="notice-list"></div>
+        <p id="no-notices" class="muted" hidden>Inga aviseringar än.</p>
       </div>
       <p id="panel-soon" class="muted" hidden></p>
     </aside>
@@ -230,6 +232,15 @@
       <button type="button" id="viewer-next" class="viewer-nav" aria-label="Nästa">›</button>
     </dialog>
 
+    <!-- Ett inlägg från en avisering -->
+    <dialog id="post-dialog">
+      <header class="post-dialog-head">
+        <h3>Inlägg</h3>
+        <button type="button" class="icon-button close" aria-label="Stäng" autofocus>✕</button>
+      </header>
+      <div id="post-dialog-body"></div>
+    </dialog>
+
     <dialog id="edit-dialog">
       <form id="edit-form">
         <h3 id="edit-title"></h3>
@@ -280,6 +291,8 @@
       </form>
     </dialog>
   </div>
+
+  <button type="button" id="toast" class="toast" aria-live="polite" hidden></button>
 
   <template id="comment-template">
     <form class="comment-form">

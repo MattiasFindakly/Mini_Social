@@ -58,6 +58,69 @@ def db():
         conn.close()
 
 
+# Databasen skriver själv en avisering när något händer, så att det blir rätt
+# oavsett om det är en människa eller en bot som gör det. Bottar får inga egna.
+NOTIFICATIONS_SQL = """
+    CREATE TABLE IF NOT EXISTS notifications (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        actor_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL,  -- reaction, comment, reply, addition eller friend
+        post_id INTEGER REFERENCES posts(id) ON DELETE CASCADE,
+        comment_id INTEGER REFERENCES comments(id) ON DELETE CASCADE,
+        addition_id INTEGER REFERENCES additions(id) ON DELETE CASCADE,
+        seen INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE INDEX IF NOT EXISTS notifications_user ON notifications(user_id, id);
+    CREATE INDEX IF NOT EXISTS notifications_post ON notifications(post_id);
+    CREATE INDEX IF NOT EXISTS notifications_comment ON notifications(comment_id);
+
+    CREATE TRIGGER IF NOT EXISTS notify_post_reaction AFTER INSERT ON post_reactions BEGIN
+        INSERT INTO notifications (user_id, actor_id, kind, post_id)
+        SELECT users.id, NEW.user_id, 'reaction', NEW.post_id
+        FROM posts JOIN users ON users.id = posts.user_id
+        WHERE posts.id = NEW.post_id AND NOT users.is_bot AND users.id != NEW.user_id;
+    END;
+    CREATE TRIGGER IF NOT EXISTS unnotify_post_reaction AFTER DELETE ON post_reactions BEGIN
+        DELETE FROM notifications WHERE kind = 'reaction' AND post_id = OLD.post_id
+            AND comment_id IS NULL AND actor_id = OLD.user_id;
+    END;
+    CREATE TRIGGER IF NOT EXISTS notify_comment_reaction AFTER INSERT ON comment_reactions BEGIN
+        INSERT INTO notifications (user_id, actor_id, kind, post_id, comment_id)
+        SELECT users.id, NEW.user_id, 'reaction', comments.post_id, comments.id
+        FROM comments JOIN users ON users.id = comments.user_id
+        WHERE comments.id = NEW.comment_id AND NOT users.is_bot AND users.id != NEW.user_id;
+    END;
+    CREATE TRIGGER IF NOT EXISTS unnotify_comment_reaction AFTER DELETE ON comment_reactions BEGIN
+        DELETE FROM notifications WHERE kind = 'reaction' AND comment_id = OLD.comment_id
+            AND actor_id = OLD.user_id;
+    END;
+    -- En kommentar går till den som äger inlägget, den som äger tråden och den som nämns först med @namn
+    CREATE TRIGGER IF NOT EXISTS notify_comment AFTER INSERT ON comments BEGIN
+        INSERT INTO notifications (user_id, actor_id, kind, post_id, comment_id)
+        SELECT id, NEW.user_id, CASE WHEN to_them THEN 'reply' ELSE 'comment' END, NEW.post_id, NEW.id
+        FROM (SELECT id, is_bot,
+                     id = (SELECT user_id FROM posts WHERE id = NEW.post_id) AS owner,
+                     id IS (SELECT user_id FROM comments WHERE id = NEW.parent_id)
+                     OR '@' || username = substr(NEW.text, 1, instr(NEW.text || ' ', ' ') - 1) AS to_them
+              FROM users)
+        WHERE (owner OR to_them) AND NOT is_bot AND id != NEW.user_id;
+    END;
+    CREATE TRIGGER IF NOT EXISTS notify_addition AFTER INSERT ON additions BEGIN
+        INSERT INTO notifications (user_id, actor_id, kind, post_id, addition_id)
+        SELECT users.id, NEW.user_id, 'addition', NEW.post_id, NEW.id
+        FROM posts JOIN users ON users.id = posts.user_id
+        WHERE posts.id = NEW.post_id AND NOT users.is_bot AND users.id != NEW.user_id;
+    END;
+    CREATE TRIGGER IF NOT EXISTS notify_friend AFTER UPDATE OF accepted ON friendships
+    WHEN NEW.accepted AND NOT OLD.accepted BEGIN
+        INSERT INTO notifications (user_id, actor_id, kind)
+        SELECT id, NEW.to_id, 'friend' FROM users WHERE id = NEW.from_id AND NOT is_bot;
+    END;
+"""
+
+
 def add_column(conn, table, column, definition):
     """Lägger till en kolumn i databaser som skapades innan den fanns."""
     if column not in [row["name"] for row in conn.execute(f"PRAGMA table_info({table})")]:
@@ -164,6 +227,7 @@ def init_db():
         add_column(conn, "users", "show_likes", "INTEGER NOT NULL DEFAULT 0")
         add_column(conn, "users", "is_bot", "INTEGER NOT NULL DEFAULT 0")
         conn.execute("CREATE INDEX IF NOT EXISTS posts_time ON posts(created_at, id)")
+        conn.executescript(NOTIFICATIONS_SQL)
 
 
 # ---------- Flöde och vänförslag i minnet ----------
@@ -880,6 +944,14 @@ def create_post(
     return result
 
 
+@app.get("/api/posts/{post_id}")
+def get_post(post_id: int, user=Depends(current_user)):
+    with db() as conn:
+        require_row(conn, "posts", post_id, "Inlägget finns inte längre")
+        row = conn.execute(POSTS_SQL + "WHERE posts.id = ?", (post_id,)).fetchone()
+        return posts_to_dicts(conn, [row], user["id"])[0]
+
+
 @app.put("/api/posts/{post_id}")
 def edit_post(
     post_id: int,
@@ -1011,10 +1083,14 @@ def list_comments(post_id: int, user=Depends(current_user)):
     """Kommentarerna på ett inlägg, äldst först, med svaren under sin kommentar."""
     with db() as conn:
         require_row(conn, "posts", post_id, "Inlägget finns inte")
-        rows = conn.execute(
-            COMMENTS_SQL + "WHERE comments.post_id = ? ORDER BY comments.id", (post_id,)
-        ).fetchall()
-        comments = comments_to_dicts(conn, rows, user["id"])
+        return comment_threads(conn, post_id, user["id"])
+
+
+def comment_threads(conn, post_id, viewer_id):
+    rows = conn.execute(
+        COMMENTS_SQL + "WHERE comments.post_id = ? ORDER BY comments.id", (post_id,)
+    ).fetchall()
+    comments = comments_to_dicts(conn, rows, viewer_id)
     threads = {c["id"]: c | {"replies": []} for c in comments if c["parent_id"] is None}
     for comment in comments:
         if comment["parent_id"] is not None:
@@ -1075,6 +1151,90 @@ def delete_comment(comment_id: int, user=Depends(current_user)):
         conn.execute("DELETE FROM comments WHERE id = ?", (comment_id,))  # svaren följer med
     delete_images(images)
     return {"ok": True}
+
+
+# ---------- Aviseringar och automatisk uppdatering ----------
+
+def list_notices(conn, user_id):
+    """Dina aviseringar, senaste först. Reaktioner på samma sak samlas i en."""
+    rows = conn.execute("""
+        SELECT n.id AS notice_id, n.kind, n.post_id, n.comment_id, n.seen,
+               strftime('%Y-%m-%dT%H:%M:%SZ', n.created_at) AS happened,
+               COALESCE(pr.emoji, cr.emoji) AS emoji,
+               COALESCE(additions.text, comments.text, posts.text, '') AS about,
+               users.id, users.username, users.name, users.avatar
+        FROM notifications n
+        JOIN users ON users.id = n.actor_id
+        LEFT JOIN posts ON posts.id = n.post_id
+        LEFT JOIN comments ON comments.id = n.comment_id
+        LEFT JOIN additions ON additions.id = n.addition_id
+        LEFT JOIN post_reactions pr ON n.kind = 'reaction' AND n.comment_id IS NULL
+            AND pr.post_id = n.post_id AND pr.user_id = n.actor_id
+        LEFT JOIN comment_reactions cr ON n.kind = 'reaction'
+            AND cr.comment_id = n.comment_id AND cr.user_id = n.actor_id
+        WHERE n.user_id = ? ORDER BY n.id DESC LIMIT 300
+    """, (user_id,)).fetchall()
+    notices = {}
+    for row in rows:
+        together = row["kind"] == "reaction"
+        key = (row["post_id"], row["comment_id"]) if together else row["notice_id"]
+        notice = notices.setdefault(key, {
+            "id": row["notice_id"], "kind": row["kind"], "post_id": row["post_id"],
+            "comment_id": row["comment_id"], "created_at": row["happened"],
+            "text": row["about"][:80], "users": [], "emojis": [], "unread": False,
+        })
+        notice["users"].append(public_user(row))
+        if row["emoji"] and row["emoji"] not in notice["emojis"]:
+            notice["emojis"].append(row["emoji"])
+        notice["unread"] = notice["unread"] or not row["seen"]
+    return list(notices.values())
+
+
+@app.get("/api/notifications")
+def notifications(user=Depends(current_user)):
+    with db() as conn:
+        return list_notices(conn, user["id"])[:50]
+
+
+class Seen(BaseModel):
+    upto: int
+
+
+@app.post("/api/notifications/seen")
+def see_notifications(data: Seen, user=Depends(current_user)):
+    with db() as conn:
+        conn.execute("UPDATE notifications SET seen = 1 WHERE user_id = ? AND id <= ?", (user["id"], data.upto))
+    return {"ok": True}
+
+
+def number_list(text):
+    return [int(number) for number in text.split(",") if re.fullmatch(r"[0-9]{1,15}", number)][:60]
+
+
+@app.get("/api/live")
+def live(posts: str = "", comments: str = "", after: int | None = None, profile: str | None = None,
+         user=Depends(current_user)):
+    """Det sidan frågar efter var femte sekund.
+    posts = inläggen som syns, comments = de vars kommentarer är öppna, after = senaste aviseringen man har."""
+    run_bot_plans()
+    ids, open_ids = number_list(posts), number_list(comments)
+    with db() as conn:
+        marks = ",".join("?" * len(ids))
+        rows = conn.execute(POSTS_SQL + f"WHERE posts.id IN ({marks})", ids).fetchall()
+        shown = posts_to_dicts(conn, rows, user["id"])
+        for post in shown:
+            if post["id"] in open_ids:
+                post["comments"] = comment_threads(conn, post["id"], user["id"])
+        notices = list_notices(conn, user["id"])
+        person = conn.execute("SELECT id FROM users WHERE username = ?", (profile,)).fetchone()
+        return {
+            "posts": shown,
+            "unread": sum(notice["unread"] for notice in notices),
+            "latest": max((notice["id"] for notice in notices), default=0),
+            "news": [n for n in notices if after is not None and n["id"] > after and n["unread"]],
+            "requests": friend_requests(user),
+            "friend_status": friend_status(conn, user["id"], person["id"]) if person else None,
+        }
 
 
 # ---------- Händelser (stories) ----------

@@ -64,6 +64,10 @@
 **Uppdatering**
 - Reaktioner, kommentarer, chatt och notiser uppdateras av sig själva.
 - Nya inlägg dyker upp direkt, ingen knapp.
+- Aviseringar om reaktioner (samlade per inlägg), kommentarer, svar, tillägg och när någon säger ja till
+  en vänförfrågan. Inte när någon nekar eller tar bort en.
+- De märks med siffra, en liten ruta i hörnet och ett pling. Ljudet går att stänga av under Aviseringar.
+- Klick på en avisering öppnar inlägget i en ruta. Nya kommentarer lyser till.
 
 **Teknik**
 - Användarnamn + lösenord. Man förblir inloggad (cookie).
@@ -84,8 +88,6 @@ Varje steg får både funktion och webbsida, så att det går att testa i webbl�
 - [x] 8. Vänförslag
 - [x] 9. Bottar: 20 karaktärer med ritade bilder
 - [x] 10. Bottarna lever i bakgrunden: tempo-reglage och drama (botlife.py)
-- [ ] 11. Aviseringar och automatisk uppdatering
-      Klart: nya inlägg dyker upp av sig själva. Kvar: aviseringar, och att reaktioner och
-      kommentarer uppdateras.
+- [x] 11. Aviseringar och automatisk uppdatering
 - [ ] 12. Privata meddelanden
 - [ ] 13. Testdata: skript som lägger till (och tar bort) 1000 passiva användare

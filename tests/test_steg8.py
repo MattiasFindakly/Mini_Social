@@ -139,7 +139,11 @@ with vimmel(seed=fixed), sync_playwright() as p:
     api(hel, "friends/anna", "post", data={})
     row("Hel Holm").locator("button").click()
     expect(row("Hel Holm").locator("button")).to_have_text("✓ Vänner")
-    expect(anna.locator(".dock-handle .badge")).to_have_text("1")  # Los förfrågan kvar
+    # Los förfrågan är kvar, och någon har sagt ja till Annas
+    waiting = [person["name"] for person in anna.request.get(URL + "/api/friend-requests").json()]
+    notices = [(n["kind"], n["users"][0]["name"]) for n in anna.request.get(URL + "/api/notifications").json()]
+    check(waiting == ["Lo Lund"] and notices == [("friend", "Dan Dahl")], f"en förfrågan och en avisering ({waiting}, {notices})")
+    expect(anna.locator(".dock-handle .badge")).to_have_text("2")
     check(True, "hade personen redan frågat blir ni vänner direkt")
 
     ivar = sign_in("ivar")

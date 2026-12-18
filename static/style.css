@@ -403,6 +403,73 @@ label.chip { cursor: pointer; }
 .dock-handle .badge { position: absolute; top: 6px; left: 2px; }
 .post-links { display: flex; align-items: center; gap: 8px; margin-left: auto; }
 
+/* Aviseringar */
+#notice-list { margin: 12px -8px 0; }
+.notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  padding: 8px;
+  background: none;
+  border: 0;
+  border-radius: 10px;
+  font: inherit;
+  font-size: 14px;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+.notice:hover { background: var(--bakgrund); }
+.notice.unread { background: var(--lila-ljus); }
+.notice + .notice { margin-top: 2px; }
+.notice > div { min-width: 0; overflow-wrap: anywhere; }
+#sound-toggle { margin: -8px 0 8px -4px; }
+.toast {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: 360px;
+  padding: 12px 16px;
+  background: white;
+  border: 1px solid var(--lila);
+  border-radius: 14px;
+  box-shadow: var(--skugga);
+  font: inherit;
+  font-size: 14px;
+  color: var(--text);
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  animation: slide-in 0.3s ease-out;
+}
+.toast:hover { background: var(--lila-ljus); }
+@keyframes slide-in { from { transform: translateY(80px); opacity: 0; } }
+
+/* En ny kommentar lyser till en stund */
+.comment.fresh > .comment-body > .bubble { animation: fresh 4s ease-out; }
+@keyframes fresh { 0%, 40% { background: #d9ccff; } }
+
+#post-dialog { width: min(640px, 94vw); max-height: 90vh; padding: 0; overflow-y: auto; }
+.post-dialog-head {
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 10px 14px 10px 24px;
+  background: white;
+  border-bottom: 1px solid var(--kant);
+}
+.post-dialog-head h3 { margin: 0; }
+#post-dialog .post { margin: 0; border: 0; box-shadow: none; }
+#post-dialog .who { bottom: auto; top: calc(100% + 6px); }
+
 /* Profil */
 .profile { padding: 0; overflow: hidden; }
 .cover { height: 200px; background: linear-gradient(120deg, var(--lila), #ff9ecb) center / cover; }
@@ -465,7 +532,7 @@ label.chip { cursor: pointer; }
   top: 50%;
   transform: translateY(-50%);
   width: 320px;
-  height: min(440px, 80vh);
+  height: min(560px, 80vh);
   overflow-y: auto;
   z-index: 3;
   box-shadow: var(--skugga);

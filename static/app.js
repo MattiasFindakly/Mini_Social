@@ -9,6 +9,7 @@ let me = null;        // inloggad användare
 let view = 0;         // höjs vid varje sidbyte, så att sena svar kan ignoreras
 let profile = null;   // profilen som visas
 let storyGroups = []; // händelser, samlade per person
+let changes = 0;      // höjs när man gör något, så att en uppdatering från innan dess kan ignoreras
 
 // ---------- Allmänt ----------
 
@@ -26,11 +27,15 @@ async function api(path, data, method) {
     };
   }
   if (method) options.method = method;
+  const change = Boolean(options.method);
   let response;
+  if (change) changes += 1;
   try {
     response = await fetch("/api/" + path, options);
   } catch {
     throw new Error("Kunde inte nå servern");
+  } finally {
+    if (change) changes += 1;
   }
   const body = await response.json().catch(() => ({}));
   if (response.status === 401) showAuth();
@@ -196,8 +201,10 @@ function reactionBar(url, reactions, compact) {
   const popup = el("div", "who");
   popup.hidden = true;
   let hideTimer;
+  let hovered; // emojin som listan visas för
   function showWho(emoji) {
     clearTimeout(hideTimer);
+    hovered = emoji;
     const people = reactions.who;
     popup.hidden = !people?.length;
     if (popup.hidden) return;
@@ -246,6 +253,18 @@ function reactionBar(url, reactions, compact) {
     draw();
     if (showing) showWho(emoji); // uppdatera listan om den är framme
   }
+
+  // Nya siffror från servern
+  bar.sync = (fresh) => {
+    if (JSON.stringify(fresh) === JSON.stringify(reactions)) return;
+    reactions = fresh;
+    const showing = !popup.hidden;
+    const focused = [...bar.children].indexOf(document.activeElement);
+    draw();
+    if (focused >= 0) bar.children[focused]?.focus();
+    if (showing) showWho(hovered);
+    else popup.hidden = true;
+  };
 
   draw();
   return bar;
@@ -297,6 +316,7 @@ function commentForm(post, parent, placeholder, onSent) {
 
 function commentItem(comment, reply, removed) {
   const item = el("div", "comment");
+  item.dataset.comment = comment.id;
   const picture = el("a");
   picture.href = profileUrl(comment.user);
   picture.append(avatar(comment.user, "small"));
@@ -336,15 +356,44 @@ function commentItem(comment, reply, removed) {
       }),
     );
   }
-  meta.append(reactionBar(`comments/${comment.id}/reaction`, comment.reactions, true));
+  const bar = reactionBar(`comments/${comment.id}/reaction`, comment.reactions, true);
+  meta.append(bar);
   body.append(meta);
   item.append(picture, body);
+  item.sync = (fresh) => {
+    const same = ["text", "image", "edited"].every((key) => fresh[key] === comment[key]);
+    if (same) bar.sync(fresh.reactions);
+    else item.replaceWith(commentItem(fresh, reply, removed));
+  };
   return item;
 }
+
+// Jämför det som visas med det servern har: uppdaterar, tar bort och lägger till.
+// Det man själv håller på att skriva får stå kvar.
+function syncComments(list, fresh, make) {
+  const byId = new Map(fresh.map((comment) => [String(comment.id), comment]));
+  for (const element of [...list.children]) {
+    const id = element.dataset.comment;
+    const writing = [...element.querySelectorAll("form")].some((form) => form.elements.text.value.trim());
+    if (byId.has(id)) element.sync(byId.get(id));
+    else if (!writing) element.remove();
+    byId.delete(id);
+  }
+  for (const comment of byId.values()) {
+    const element = make(comment);
+    if (comment.user.id !== me.id) {
+      (element.matches(".comment") ? element : element.querySelector(".comment")).classList.add("fresh");
+    }
+    list.append(element);
+  }
+}
+
+const hasComment = (list, comment) => [...list.children].some((e) => e.dataset.comment === String(comment.id));
 
 // En kommentar med sina svar. changed(n) säger att antalet kommentarer ändrats med n.
 function commentThread(post, comment, changed) {
   const thread = el("div", "thread");
+  thread.dataset.comment = comment.id;
   const replies = el("div", "replies");
   let form = null;
 
@@ -356,9 +405,10 @@ function commentThread(post, comment, changed) {
   function reply(to) {
     if (!form) {
       form = commentForm(post, comment, "", (answer) => {
-        replies.append(replyItem(answer));
         form.remove();
         form = null;
+        if (hasComment(replies, answer)) return; // hann komma med en uppdatering
+        replies.append(replyItem(answer));
         changed(1);
       });
       thread.append(form);
@@ -379,6 +429,10 @@ function commentThread(post, comment, changed) {
     changed(-count);
   });
   thread.append(top, replies);
+  thread.sync = (fresh) => {
+    thread.querySelector(".comment").sync(fresh);
+    syncComments(replies, fresh.replies, replyItem);
+  };
   return thread;
 }
 
@@ -386,7 +440,8 @@ function commentThread(post, comment, changed) {
 function commentToggle(post, section) {
   let count = post.comment_count;
   let loaded = false;
-  const toggle = button("link comment-toggle", "", open);
+  let list = null;
+  const toggle = button("link comment-toggle", "", () => open());
 
   function label() {
     toggle.textContent = count ? `💬 ${count} ${count === 1 ? "kommentar" : "kommentarer"}` : "💬 Kommentera";
@@ -397,7 +452,7 @@ function commentToggle(post, section) {
     label();
   }
 
-  async function open() {
+  async function open(focus = true) {
     if (loaded) {
       section.hidden = !section.hidden;
       return;
@@ -407,21 +462,29 @@ function commentToggle(post, section) {
       const comments = await api(`posts/${post.id}/comments`);
       count = comments.reduce((sum, c) => sum + 1 + c.replies.length, 0);
       label();
-      const list = el("div", "threads");
+      list = el("div", "threads");
       list.append(...comments.map((c) => commentThread(post, c, changed)));
       const form = commentForm(post, null, "Skriv en kommentar", (comment) => {
+        if (hasComment(list, comment)) return;
         list.append(commentThread(post, comment, changed));
         changed(1);
       });
       section.replaceChildren(list, form);
       section.hidden = false;
-      form.elements.text.focus();
+      if (focus) form.elements.text.focus();
     } catch (e) {
       loaded = false;
       alert(e.message);
     }
   }
 
+  toggle.show = () => open(false);
+  toggle.isOpen = () => Boolean(list) && !section.hidden;
+  toggle.sync = (fresh) => {
+    if (fresh.comments && list) syncComments(list, fresh.comments, (c) => commentThread(post, c, changed));
+    count = fresh.comment_count;
+    label();
+  };
   label();
   return toggle;
 }
@@ -551,6 +614,7 @@ function extendRow(post) {
     try {
       await api(`posts/${post.id}/extend`, { extend: select.value }, "PUT");
       post.extend = select.value;
+      for (const card of cardsOf(post.id)) card.querySelector(".extend-row select").value = select.value;
       saved.textContent = "Sparat ✓";
     } catch (e) {
       select.value = post.extend;
@@ -561,13 +625,18 @@ function extendRow(post) {
   return row;
 }
 
+// Samma inlägg kan visas både i flödet och i rutan från en avisering
+const cardsOf = (id) => document.querySelectorAll(`.post[data-id="${id}"]`);
+
 function postCard(post) {
   const card = el("article", "card post");
   card.dataset.id = post.id;
   const mine = post.user.id === me.id;
 
   const additions = el("div", "additions");
-  additions.append(...post.additions.map((a) => additionItem(post, a)).reverse());
+  const drawAdditions = () =>
+    additions.replaceChildren(...post.additions.map((a) => additionItem(post, a)).reverse());
+  drawAdditions();
   const original = el("div", "original");
 
   const head = el("div", "post-head");
@@ -583,13 +652,14 @@ function postCard(post) {
       path: `posts/${post.id}`,
       item: post,
       maxLength: 5000,
-      onSaved: (updated) => card.replaceWith(postCard(updated)),
+      onSaved: (updated) => cardsOf(post.id).forEach((copy) => copy.replaceWith(postCard(updated))),
     }));
     edit.setAttribute("aria-label", "Ändra inlägget");
     const remove = button("icon-button delete", "🗑", async () => {
       const question = "Ta bort inlägget? Kommentarer och tillägg försvinner också.";
       if (!(await confirmDelete(question, `posts/${post.id}`))) return;
-      card.remove();
+      cardsOf(post.id).forEach((copy) => copy.remove());
+      if (!$("#post-dialog .post")) $("#post-dialog").close();
       updateEmptyTexts();
     });
     remove.setAttribute("aria-label", "Ta bort inlägget");
@@ -611,10 +681,33 @@ function postCard(post) {
   comments.hidden = true;
   const links = el("span", "post-links");
   if (post.can_extend) links.append(additionToggle(post, additions, actions));
-  links.append(commentToggle(post, comments));
-  actions.append(reactionBar(`posts/${post.id}/reaction`, post.reactions), links);
-  if (post.reactions.friends.length) card.append(friendLine(post.reactions.friends));
+  const toggle = commentToggle(post, comments);
+  links.append(toggle);
+  const bar = reactionBar(`posts/${post.id}/reaction`, post.reactions);
+  actions.append(bar, links);
+
+  let line = null;
+  function drawFriends(friends) {
+    line?.remove();
+    line = friends.length ? friendLine(friends) : null;
+    if (line) original.after(line);
+  }
+  drawFriends(post.reactions.friends);
   card.append(actions, comments);
+
+  card.showComments = toggle.show;
+  card.commentsOpen = toggle.isOpen;
+  // Nytt från servern: reaktioner, tillägg och kommentarer
+  card.sync = (fresh) => {
+    const differs = (a, b) => JSON.stringify(a) !== JSON.stringify(b);
+    if (differs(fresh.reactions.friends, post.reactions.friends)) drawFriends(fresh.reactions.friends);
+    bar.sync(fresh.reactions);
+    const newAdditions = differs(fresh.additions, post.additions);
+    post.reactions = fresh.reactions;
+    post.additions = fresh.additions;
+    if (newAdditions) drawAdditions();
+    toggle.sync(fresh);
+  };
   return card;
 }
 
@@ -633,24 +726,59 @@ autoLoad($("#more-posts"), () => fillFeed(true));
 
 // Nya inlägg dyker upp av sig själva överst
 async function pollFeed() {
-  if (me && !document.hidden && !address().username) {
-    const list = $("#posts");
-    const current = view;
-    const first = list.querySelector(".post");
+  const list = $("#posts");
+  const current = view;
+  const first = list.querySelector(".post");
+  const posts = await api(`updates?feed=${feedName()}&after=${first?.dataset.id || 0}`);
+  if (current === view && (!first || first.isConnected)) {
+    const shown = new Set([...list.querySelectorAll(".post")].map((card) => Number(card.dataset.id)));
+    list.prepend(...posts.filter((post) => !shown.has(post.id)).map(postCard));
+    updateEmptyTexts();
+  }
+}
+
+function onScreen(card) {
+  const box = card.getBoundingClientRect();
+  return box.width > 0 && box.bottom > 0 && box.top < window.innerHeight;
+}
+
+// Inläggen som syns, aviseringar och vänförfrågningar hålls färska
+async function pollLive() {
+  const current = view;
+  const before = changes;
+  const username = address().username;
+  const cards = [...document.querySelectorAll(".post")].filter(onScreen);
+  const ids = (some) => [...new Set(some.map((card) => card.dataset.id))].join(",");
+  let query = `posts=${ids(cards)}&comments=${ids(cards.filter((card) => card.commentsOpen()))}`;
+  if (latestNotice !== null) query += `&after=${latestNotice}`;
+  if (username) query += `&profile=${username}`;
+  const live = await api(`live?${query}`);
+  if (current !== view || before !== changes) return; // gammalt svar, nästa kommer snart
+
+  const posts = new Map(live.posts.map((post) => [String(post.id), post]));
+  for (const card of cards) {
+    if (card.isConnected && posts.has(card.dataset.id)) card.sync(posts.get(card.dataset.id));
+  }
+  receiveNotices(live);
+  // Har någon svarat på en vänförfrågan eller tagit bort en vän?
+  if (username && profile?.username === username && live.friend_status !== profile.friend_status) {
+    const data = await api(`users/${username}`);
+    if (current === view && before === changes) renderProfile(data);
+  }
+}
+
+async function poll() {
+  if (me && !document.hidden) {
     try {
-      const posts = await api(`updates?feed=${feedName()}&after=${first?.dataset.id || 0}`);
-      if (current === view && (!first || first.isConnected)) {
-        const shown = new Set([...list.querySelectorAll(".post")].map((card) => Number(card.dataset.id)));
-        list.prepend(...posts.filter((post) => !shown.has(post.id)).map(postCard));
-        updateEmptyTexts();
-      }
+      if (!address().username) await pollFeed();
+      if (me) await pollLive();
     } catch {
       // nytt försök om en stund
     }
   }
-  setTimeout(pollFeed, 5000);
+  setTimeout(poll, 5000);
 }
-setTimeout(pollFeed, 5000);
+setTimeout(poll, 5000);
 
 $("#tempo").addEventListener("change", async (event) => {
   try {
@@ -821,6 +949,18 @@ async function setFriendship(user, method) {
   refresh();
 }
 
+let requests = [];        // obesvarade vänförfrågningar till dig
+let unread = 0;           // olästa aviseringar
+let latestNotice = null;  // id för den senaste, null tills vi frågat första gången
+
+function updateBadges() {
+  const count = requests.length + unread;
+  for (const badge of document.querySelectorAll(".badge")) {
+    badge.textContent = count;
+    badge.hidden = count === 0;
+  }
+}
+
 function renderRequests(users) {
   $("#request-list").replaceChildren(...users.map((user) => {
     const row = el("div", "request");
@@ -830,10 +970,8 @@ function renderRequests(users) {
     return row;
   }));
   $("#no-requests").hidden = users.length > 0;
-  for (const badge of document.querySelectorAll(".badge")) {
-    badge.textContent = users.length;
-    badge.hidden = users.length === 0;
-  }
+  requests = users;
+  updateBadges();
 }
 
 async function loadRequests() {
@@ -845,6 +983,157 @@ async function loadRequests() {
     // syns ändå nästa gång man byter sida
   }
 }
+
+// ---------- Aviseringar ----------
+
+// "Pim", "Pim och Majvor" eller "Pim, Majvor och 6 till"
+function names(users) {
+  const [first, second, ...rest] = users.map((user) => user.name);
+  if (!second) return first;
+  return rest.length ? `${first}, ${second} och ${rest.length} till` : `${first} och ${second}`;
+}
+
+function noticeAction(notice) {
+  switch (notice.kind) {
+    case "reaction":
+      return `reagerade ${notice.emojis.join("")} på ${notice.comment_id ? "din kommentar" : "ditt inlägg"}`;
+    case "comment": return "kommenterade ditt inlägg";
+    case "reply": return "svarade dig";
+    case "addition": return "byggde vidare på ditt inlägg";
+    default: return "sa ja till din vänförfrågan";
+  }
+}
+
+function openNotice(notice) {
+  closeDrawer();
+  if (notice.kind === "friend") location.hash = profileUrl(notice.users[0]);
+  else openPost(notice.post_id, notice.comment_id);
+}
+
+function noticeRow(notice) {
+  const row = button(`notice${notice.unread ? " unread" : ""}`, "", () => openNotice(notice));
+  const text = el("div");
+  text.append(el("strong", "", names(notice.users)), ` ${noticeAction(notice)}`);
+  if (notice.text) text.append(el("div", "muted small", `”${notice.text}”`));
+  text.append(el("div", "muted small", timeAgo(notice.created_at)));
+  row.append(avatar(notice.users[0]), text);
+  return row;
+}
+
+// Listan under Aviseringar. Det som visas räknas som läst.
+async function loadNotices() {
+  const current = view;
+  try {
+    const notices = await api("notifications");
+    if (current !== view || openPanel !== "notifications") return;
+    $("#notice-list").replaceChildren(...notices.map(noticeRow));
+    $("#no-notices").hidden = notices.length > 0;
+    if (!notices.some((notice) => notice.unread)) return;
+    await api("notifications/seen", { upto: notices[0].id });
+    if (!me) return;
+    unread = 0;
+    updateBadges();
+  } catch {
+    // syns ändå nästa gång man öppnar
+  }
+}
+
+function receiveNotices(live) {
+  const known = new Set(requests.map((user) => user.username));
+  const asking = live.requests.filter((user) => !known.has(user.username));
+  if (asking.length || live.requests.length !== requests.length) renderRequests(live.requests);
+  unread = live.unread;
+  updateBadges();
+
+  const first = latestNotice === null; // det som hände innan man öppnade sidan plingar inte
+  latestNotice = Math.max(latestNotice ?? 0, live.latest);
+  if (first) return;
+  if (live.news.length && openPanel === "notifications") loadNotices();
+  const count = live.news.length + asking.length;
+  const more = count > 1 ? ` (och ${count - 1} till)` : "";
+  if (live.news.length) {
+    const notice = live.news[0];
+    showToast(notice.users[0], `${names(notice.users)} ${noticeAction(notice)}${more}`, () => openNotice(notice));
+  } else if (asking.length) {
+    showToast(asking[0], `${asking[0].name} vill bli din vän${more}`,
+      () => (location.hash = profileUrl(asking[0])));
+  }
+}
+
+// En liten ruta i hörnet, bara en åt gången
+let toastTimer;
+function showToast(user, text, onClick) {
+  const toast = $("#toast");
+  toast.hidden = true;
+  toast.replaceChildren(avatar(user), el("span", "", text));
+  toast.onclick = () => {
+    toast.hidden = true;
+    onClick();
+  };
+  // Är en ruta öppen ovanpå sidan måste den här ligga i den för att synas
+  ([...document.querySelectorAll("dialog[open]")].at(-1) ?? document.body).append(toast);
+  toast.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (toast.hidden = true), 6000);
+  ping();
+}
+
+// Webbläsaren tillåter ljud först när man klickat eller tryckt på något på sidan
+let audio = null;
+for (const event of ["pointerdown", "keydown"]) {
+  document.addEventListener(event, () => {
+    audio ??= new AudioContext();
+    if (audio.state === "suspended") audio.resume();
+  });
+}
+const soundOn = () => localStorage.getItem("vimmel-sound") !== "off";
+
+function ping() {
+  if (!soundOn() || audio?.state !== "running") return;
+  [880, 1320].forEach((tone, i) => {
+    const start = audio.currentTime + i * 0.12;
+    const sound = audio.createOscillator();
+    const volume = audio.createGain();
+    sound.frequency.value = tone;
+    volume.gain.setValueAtTime(0.08, start);
+    volume.gain.exponentialRampToValueAtTime(0.0001, start + 0.35);
+    sound.connect(volume).connect(audio.destination);
+    sound.start(start);
+    sound.stop(start + 0.35);
+  });
+}
+
+const labelSound = () => ($("#sound-toggle").textContent = soundOn() ? "🔊 Ljud på" : "🔇 Ljud av");
+$("#sound-toggle").addEventListener("click", () => {
+  localStorage.setItem("vimmel-sound", soundOn() ? "off" : "on");
+  labelSound();
+  ping();
+});
+labelSound();
+
+// Inlägget i en ruta ovanpå sidan, med kommentarerna framme
+async function openPost(id, commentId) {
+  const current = view;
+  let post;
+  try {
+    post = await api(`posts/${id}`);
+  } catch (e) {
+    return alert(e.message);
+  }
+  if (current !== view) return;
+  const card = postCard(post);
+  $("#post-dialog-body").replaceChildren(card);
+  if (!$("#post-dialog").open) $("#post-dialog").showModal();
+  await card.showComments();
+  const comment = commentId && card.querySelector(`.comment[data-comment="${commentId}"]`);
+  if (!comment) return;
+  comment.classList.add("fresh");
+  comment.scrollIntoView({ block: "center" });
+}
+$("#post-dialog").addEventListener("close", () => $("#post-dialog-body").replaceChildren());
+$("#post-dialog").addEventListener("click", (event) => {
+  if (event.target.closest("a")) $("#post-dialog").close();
+});
 
 // ---------- Vänförslag ----------
 
@@ -1007,7 +1296,10 @@ function openDrawer(panel) {
   $("#drawer").hidden = false;
   $("#dock").classList.add("open");
   if (panel === "search") $("#search-input").focus();
-  if (panel === "notifications") loadRequests();
+  if (panel === "notifications") {
+    loadRequests();
+    loadNotices();
+  }
 }
 
 function closeDrawer() {
@@ -1124,6 +1416,7 @@ function showApp(user) {
   $("#app").hidden = false;
   route();
   api("tempo").then(({ tempo }) => ($("#tempo").value = tempo), () => {});
+  pollLive().catch(() => {}); // siffran på Aviseringar direkt
 }
 
 // Tömmer allt, så att nästa person inte ser något som blivit kvar
@@ -1135,6 +1428,10 @@ function showAuth() {
   closeDrawer();
   closeDialogs();
   clearSearch();
+  unread = 0;
+  latestNotice = null;
+  $("#toast").hidden = true;
+  $("#notice-list").replaceChildren();
   renderRequests([]);
   document.querySelectorAll("#app form").forEach((form) => form.reset());
   for (const id of ["#stories", "#posts", "#profile-posts", "#friend-list", "#suggestion-list"]) {
