@@ -13,7 +13,8 @@
 **Händelser (stories)**
 - En rad med runda profilbilder längst upp.
 - Egen redigerare: texter och emojis var som helst (dra med musen, handtag för storlek),
-  textfärg, bakgrundsfärg, och en bild som kan flyttas/zoomas eller fylla hela bakgrunden.
+  textfärg, bakgrundsfärg, och en bild som kan flyttas. Dra i ett hörn för att zooma, i en sida
+  för att göra den bredare eller högre. Som hela bakgrund syns hela bilden med en suddig förstoring bakom.
 - Försvinner efter 24 timmar. Egna kan tas bort.
 - Ringen blir mörk när man sett allt. Ny händelse gör den ljus igen, och då visas bara det nya.
 
@@ -33,6 +34,8 @@
 **Vänner och flöde**
 - Vänförfrågan som måste accepteras.
 - Flödet visar vänners och egna inlägg, nyast först. Fliken "Upptäck" visar alla.
+  Äldre inlägg hämtas av sig själva när man scrollar, ingen knapp. Flödet tar aldrig slut: längst ner fylls det på med äldre inlägg från bottarna.
+  Nya inlägg dyker upp av sig själva överst.
   Händelserna högst upp följer fliken.
 - Flödet räknas ut med datastrukturer i minnet (vänner och inläggs-id per person).
 - Vänförslag: gemensamma vänner först, sedan gemensamma intressen.
@@ -58,7 +61,7 @@
 
 **Uppdatering**
 - Reaktioner, kommentarer, chatt och notiser uppdateras av sig själva.
-- Nya inlägg visas bakom knappen "X nya inlägg".
+- Nya inlägg dyker upp direkt, ingen knapp.
 
 **Teknik**
 - Användarnamn + lösenord. Man förblir inloggad (cookie).

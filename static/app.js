@@ -486,16 +486,46 @@ function additionToggle(post, list, actions) {
 // ---------- Inlägg ----------
 
 // Fyller en lista med inlägg. more = hämta nästa sida och lägg den underst.
-async function fillList(list, moreButton, query, more) {
+// endless = flödet på startsidan, där servern fyller på. Det är slut först när en sida kommer tom.
+async function fillList(list, marker, query, more, endless) {
   const current = view;
-  const last = more ? list.lastElementChild : null;
+  const last = more ? [...list.querySelectorAll(".post")].at(-1) : null;
   const posts = await api(`posts?${query}${last ? `&before=${last.dataset.id}` : ""}`);
-  if (current !== view) return;
+  // Släng svaret om man bytt vy, eller om listan hann laddas om under tiden
+  if (current !== view || (last && !last.isConnected)) return;
   const cards = posts.map(postCard);
-  if (last) list.append(...cards);
+  if (more) list.append(...cards);
   else list.replaceChildren(...cards);
-  moreButton.hidden = posts.length < PAGE_SIZE;
+  marker.hidden = endless ? !posts.length : posts.length < PAGE_SIZE;
+  if (endless && more && !posts.length) {
+    const tip = feedName() === "friends" ? " Lägg till fler vänner så finns det mer att läsa." : "";
+    list.append(el("p", "muted empty", `✨ Du har sett allt.${tip}`));
+  }
   updateEmptyTexts();
+}
+
+// Nästa sida hämtas av sig själv när man närmar sig slutet av listan
+function autoLoad(marker, load) {
+  let busy = false;
+  // observe på nytt ger ett nytt besked, även om markören syntes hela tiden
+  const check = () => {
+    busy = false;
+    observer.unobserve(marker);
+    observer.observe(marker);
+  };
+  const observer = new IntersectionObserver(async (entries) => {
+    if (busy || !entries.at(-1).isIntersecting) return;
+    busy = true;
+    marker.textContent = "Hämtar fler…";
+    try {
+      await load();
+      check();
+    } catch {
+      marker.textContent = "Det gick inte att hämta fler. Försöker igen…";
+      setTimeout(check, 5000);
+    }
+  }, { rootMargin: "400px" });
+  observer.observe(marker);
 }
 
 function updateEmptyTexts() {
@@ -588,18 +618,47 @@ function postCard(post) {
   return card;
 }
 
-async function loadPosts(more = false) {
-  const feed = address().explore ? "all" : "friends";
-  $("#more-posts").disabled = true;
+const feedName = () => (address().explore ? "all" : "friends");
+const fillFeed = (more) => fillList($("#posts"), $("#more-posts"), `feed=${feedName()}`, more, true);
+
+async function loadPosts() {
   try {
-    await fillList($("#posts"), $("#more-posts"), `feed=${feed}`, more);
+    await fillFeed(false);
   } catch (e) {
     $("#post-form .error").textContent = e.message;
   }
-  $("#more-posts").disabled = false;
 }
 
-$("#more-posts").addEventListener("click", () => loadPosts(true));
+autoLoad($("#more-posts"), () => fillFeed(true));
+
+// Nya inlägg dyker upp av sig själva överst
+async function pollFeed() {
+  if (me && !document.hidden && !address().username) {
+    const list = $("#posts");
+    const current = view;
+    const first = list.querySelector(".post");
+    try {
+      const posts = await api(`updates?feed=${feedName()}&after=${first?.dataset.id || 0}`);
+      if (current === view && (!first || first.isConnected)) {
+        const shown = new Set([...list.querySelectorAll(".post")].map((card) => Number(card.dataset.id)));
+        list.prepend(...posts.filter((post) => !shown.has(post.id)).map(postCard));
+        updateEmptyTexts();
+      }
+    } catch {
+      // nytt försök om en stund
+    }
+  }
+  setTimeout(pollFeed, 5000);
+}
+setTimeout(pollFeed, 5000);
+
+$("#tempo").addEventListener("change", async (event) => {
+  try {
+    await api("tempo", { tempo: event.target.value }, "PUT");
+  } catch (e) {
+    alert(e.message);
+  }
+});
 
 setupImagePicker($("#post-form"));
 onSubmit($("#post-form"), async (data) => {
@@ -842,14 +901,8 @@ function renderProfileTabs(data, likes) {
   $("#no-profile-posts").textContent = likes ? "Inga gillade inlägg än." : "Inga inlägg än.";
 }
 
-async function loadProfilePosts(username, more = false) {
-  $("#more-profile-posts").disabled = true;
-  try {
-    await fillList($("#profile-posts"), $("#more-profile-posts"), `author=${username}`, more);
-  } finally {
-    $("#more-profile-posts").disabled = false;
-  }
-}
+const loadProfilePosts = (username, more) =>
+  fillList($("#profile-posts"), $("#more-profile-posts"), `author=${username}`, more);
 
 async function loadProfile(username) {
   const current = view;
@@ -916,13 +969,7 @@ $("#edit-profile").addEventListener("click", () => {
   $("#profile-dialog").showModal();
 });
 
-$("#more-profile-posts").addEventListener("click", async () => {
-  try {
-    await loadProfilePosts(profile.username, true);
-  } catch (e) {
-    alert(e.message);
-  }
-});
+autoLoad($("#more-profile-posts"), () => loadProfilePosts(profile.username, true));
 
 $("#show-likes").addEventListener("change", async (event) => {
   const box = event.target;
@@ -1045,6 +1092,7 @@ function route() {
   const { username, explore } = address();
   loadRequests();
   loadSuggestions();
+  $("#more-profile-posts").hidden = true;
   $("#home").hidden = Boolean(username);
   $("#profile-error").hidden = true;
   if (!username) {
@@ -1075,6 +1123,7 @@ function showApp(user) {
   $("#auth").hidden = true;
   $("#app").hidden = false;
   route();
+  api("tempo").then(({ tempo }) => ($("#tempo").value = tempo), () => {});
 }
 
 // Tömmer allt, så att nästa person inte ser något som blivit kvar

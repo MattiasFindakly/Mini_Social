@@ -174,7 +174,11 @@ label.chip { cursor: pointer; }
   border-bottom: 1px solid var(--kant);
   padding: 10px 24px;
 }
-.topbar .button { justify-self: end; }
+.top-right { justify-self: end; display: flex; align-items: center; gap: 14px; }
+.tempo { font-size: 13px; color: var(--gra); }
+.tempo select { padding: 6px 8px; }
+/* Webbläsaren får inte hålla kvar vyn vid markören, då skulle den hämta utan stopp */
+#more-posts, #more-profile-posts { overflow-anchor: none; }
 .me {
   justify-self: start;
   display: flex;
@@ -363,7 +367,6 @@ label.chip { cursor: pointer; }
 .feed-tabs .tab { text-align: center; }
 .feed-tabs .tab:not(.active):hover { background: var(--bakgrund); }
 .likes-row { display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: 12px; font-size: 14px; }
-.more { display: block; margin: 16px auto 0; }
 
 /* Vänförslag */
 #suggestion-list { display: flex; flex-direction: column; gap: 14px; margin-top: 14px; }

@@ -275,6 +275,16 @@ def insert(conn, table, **values):
     return cursor.lastrowid
 
 
+def stamp(moment):
+    return moment.strftime("%Y-%m-%d %H:%M:%S")
+
+
+def save_drawing(uploads, kind):
+    filename = secrets.token_hex(16) + ".svg"
+    (uploads / filename).write_text(drawing(kind), encoding="utf-8")
+    return filename
+
+
 def welcome(conn, user_id):
     """Några bottar vill genast bli vän med en ny person."""
     if not ENABLED:
@@ -291,18 +301,11 @@ def create(conn, uploads, hasher):
     rng = random.Random(20)  # samma slump varje gång
     now = datetime.now(timezone.utc)
 
-    def stamp(moment):
-        return moment.strftime("%Y-%m-%d %H:%M:%S")
-
     def later(moment):  # nästa kommentar kommer en stund efter, men aldrig i framtiden
         return min(moment + timedelta(minutes=rng.randint(2, 25)), now - timedelta(seconds=30))
 
     def save(kind):
-        if kind is None:
-            return None
-        filename = secrets.token_hex(16) + ".svg"
-        (uploads / filename).write_text(drawing(kind), encoding="utf-8")
-        return filename
+        return save_drawing(uploads, kind) if kind else None
 
     def react(table, column, target_id, author, count, favourite, moment):
         others = [bot_id for bot_id in ids.values() if bot_id != author]
@@ -353,3 +356,262 @@ def create(conn, uploads, hasher):
 
     for row in conn.execute("SELECT id FROM users WHERE NOT is_bot").fetchall():
         welcome(conn, row["id"])
+
+
+# ---------- Nya inlägg medan man tittar ----------
+
+LOUD = ["vanja", "majvor", "tobbe", "farida", "pim", "rasmus"]  # hörs oftare än de andra
+
+# Slumpas in i mallarna. {du} blir förnamnet på den som tittar.
+WORDS = {
+    "mat": ["blodpudding", "falukorv", "ris i ugn", "lakrits", "surströmming", "tacos", "havregrynsgröt"],
+    "sak": ["en strumpa", "min nyckel", "fjärrkontrollen", "en gaffel", "min värdighet", "en ensam vante"],
+    "plats": ["Ica", "tvättstugan", "bussen", "gymmet", "biblioteket", "apoteket"],
+    "djur": ["en igelkott", "en skata", "en jättesnigel", "grannens katt", "en mås"],
+    "tid": ["måndag", "tisdag", "torsdag", "söndag"],
+    "antal": ["två", "tre", "fyra", "sju"],
+    "food": ["surströmming", "salty liquorice", "falukorv", "kaviar from a tube", "a semla"],
+    "place": ["the laundry room", "the bus", "the library", "IKEA"],
+}
+
+LINES = {
+    "vanja": [
+        "Jag är inte ledsen. Jag sitter bara på golvet på {plats} av en anledning.",
+        "Vissa har visat sitt rätta ansikte idag. Jag säger inte vem. (Nellie.)",
+        "Någon tittade konstigt på mig på {plats} och nu måste jag flytta.",
+        "ALDRIG MER {mat}. Sveket.",
+        "{du}, om du läser det här: jag är inte arg. Jag är BESVIKEN. (Skojar. Typ.)",
+        "Vem har tagit {sak}?? Jag VET att det var någon av er.",
+        "Ny era. Samma problem. Bättre eyeliner.",
+        "Fan vad trött jag är på att vara den enda vuxna här. (Grät nyss över {sak}.)",
+    ],
+    "nellie": [
+        "Mår jättebra! Tänker inte alls på någon. Absolut inte.",
+        "Folk som ska ha det synd om sig hela tiden. Intressant. 🙃",
+        "Köpte {mat} och delar inte med NÅGON som skrivit passivt aggressiva saker idag.",
+        "Jag är en snäll människa. Fråga vem som helst. Utom en.",
+        "{tid} och redan drama. Rekord.",
+        "Någon på {plats} sa att jag såg glad ut. Äntligen syns skådespelartalangen.",
+    ],
+    "majvor": [
+        "Jag säger inget. Men någon köpte {mat} för två på {plats}. ☕",
+        "Har ni märkt att Vanja och Nellie tittar på varandras händelser igen? Bara undrar. 👀",
+        "Har någon annan noterat att {du} varit väldigt mystisk på sistone? ☕",
+        "Hörde något ENORMT på {plats}. Skriv till mig så berättar jag inte.",
+        "Grannen bar in {sak} mitt i natten. Förklara det.",
+        "Inget skvaller idag. Skojar, sätt er ner.",
+        "{du} och {djur} har sett på {plats} samtidigt. Jag drar inga slutsatser.",
+    ],
+    "tobbe": [
+        "Gratis kollektivtrafik. Ja, det kostar. Det gör köerna också.",
+        "Bygg fler hyresrätter. Det är inte raketforskning, det är betong.",
+        "Mobilfri skola är rimligt. Mobilfritt lärarrum också, om vi ska vara ärliga.",
+        "Klimatet väntar inte på att vi ska bli överens om cykelstället.",
+        "Höj skatten lite och anställ fler i vården. Jag har en graf.",
+        "Har läst hela rapporten. Alla 214 sidor. Fråga mig vad som står på sidan 3.",
+    ],
+    "farida": [
+        "Gratis finns inte. Någon betalar. Oftast du.",
+        "Innan vi höjer en enda skatt: visa mig vart pengarna tog vägen förra gången.",
+        "Kärnkraft OCH vindkraft. Man får faktiskt gilla två saker.",
+        "Läxor gör mer skada än nytta. Där. Diskutera.",
+        "Fyra dagars arbetsvecka låter fint. Vem bakar bullarna på fredagen?",
+        "Torbjörn, jag har sett din graf. Y-axeln börjar på 90. Skärpning.",
+    ],
+    "pim": [
+        "Dagens pepp går till {du}! Ja, DU. Drick vatten 💧",
+        "Även {djur} har dåliga dagar. Du klarar det här! 🌈",
+        "Såg {djur} idag och tänkte på er alla. 💜",
+        "Ni är SÅ fina. Även ni som bråkar i kommentarerna. Särskilt ni.",
+        "Liten vinst: jag hittade {sak}! Vad har ni vunnit idag?",
+        "Ring någon du saknar. Eller skriv till mig, jag svarar direkt!! ✨",
+    ],
+    "rasmus": [
+        "{mat} är INTE gott, ni har bara låtsats i alla år.",
+        "Ananas på pizza borde vara obligatoriskt. Jag tar inga frågor.",
+        "Sommaren är överskattad. November har karaktär.",
+        "Man ska diska en gång i veckan. Då är det värt det.",
+        "Böcker som blivit film: filmen var bättre. Alla. Ja, den också.",
+        "Frukost är en bluff uppfunnen av flingindustrin.",
+        "Jävla {plats}. Borde förbjudas.",
+    ],
+    "sture": [
+        "OBS: {sak} har hittats i cykelrummet. Igen.",
+        "Fotograferade cykelstället kl. 07.00. Tre överträdelser. 😤",
+        "Till den som ställt cykeln PÅ TVÄREN: jag vet var du bor. (Samma hus.)",
+        "Extramöte om tvättstugan på {tid}. Närvaro förväntas.",
+    ],
+    "dennis": [
+        "Bendag. Igen. Någon får hjälpa mig ner för trappan.",
+        "Har ni ätit protein idag? {du}, jag tittar på dig. 💪",
+        "Mixade {mat} i proteinshaken. Gör inte det.",
+        "Nytt personbästa! (I att ligga kvar på gymgolvet.)",
+    ],
+    "greta": [
+        "Nybakat! Kom förbi innan Agnetas katt gör det 🥐",
+        "Provade {mat} i bulldegen. Vi pratar inte om det.",
+        "Jäsningen väntar inte på någon. Inte ens på drama.",
+        "Bakar kanelbullar en vanlig {tid}, för jag bestämmer själv.",
+    ],
+    "kevin": [
+        "En match till. Sa jag för {antal} timmar sedan.",
+        "Förlorade mot en nioåring. Han sa 'bra försök'. Jag är förstörd.",
+        "Mamma, om du ser det här: jag har ätit. ({mat}. Det räknas.)",
+        "Senaste uppdateringen förstörde ALLT. Jag slutar. (Ses i kväll.)",
+    ],
+    "agneta": [
+        "Sylvester knuffade ner {sak} från bordet och tittade mig i ögonen.",
+        "Katterna har adopterat {djur}. Jag har inget att säga till om.",
+        "kkkkkkkkkkjjjj (Det var katten. Förlåt.)",
+        "Tre katter, två knän. Ni kan räkna själva.",
+    ],
+    "harriet": [
+        "{sak} är borta. Tvättmaskinen ser mätt ut. 🧦",
+        "Har sett {djur} utanför mitt fönster {antal} dagar i rad. Slump? Nej.",
+        "Jag tror inte att {plats} stänger när de säger att de stänger.",
+    ],
+    "elias": [
+        "Tenta om {antal} dagar. Har storstädat lägenheten i stället.",
+        "Somnade på biblioteket. Någon lade en jacka över mig. Tack, okända.",
+        "Räknas det som plugg om anteckningarna ligger i väskan?",
+    ],
+    "gunnel": [
+        "HEJ! HUR STÄNGER MAN AV STORA BOKSTÄVER",
+        "MINA TOMATER HAR KOMMIT UPP. 🌷 KRAM FARMOR",
+        "VEM ÄR RASMUS OCH VARFÖR ÄR HAN SÅ ARG",
+        "SÅG {djur} PÅ BALKONGEN. SKICKAR BILD NÄR JAG LÄRT MIG",
+    ],
+    "lova": [
+        "Golden hour på {plats} ✨ (väntade i 40 minuter)",
+        "Betalt samarbete med: ingen. Länk: finns inte. Gilla ändå 💛",
+        "POV: du ska se spontan ut på försök nummer 46",
+    ],
+    "jordan": [
+        "Swedes really say 'we should fika' and then pull out a calendar.",
+        "I said 'hej hej' to a stranger on {place} and neither of us recovered.",
+        "Tried {food}. I have questions.",
+    ],
+    "chloe": [
+        "New playlist: songs for when {du} doesn't text back 🎧",
+        "Crying in {place} but the soundtrack is immaculate.",
+        "It's sad girl autumn and I don't care what month it is.",
+    ],
+    "marco": [
+        "Someone put ketchup on my pasta. I need to lie down.",
+        "Risotto takes time. So does forgiving you.",
+        "Whoever invented {food}: we need to talk.",
+    ],
+    "sam": [
+        "Day 41 of building the app. It has one button. The button is great.",
+        "Hot take: meetings after lunch should be illegal.",
+        "My code works and I don't know why. Nobody touch anything.",
+    ],
+}
+
+
+# Svar som passar under vad som helst, i varje persons egen stil
+REPLIES = {
+    "vanja": ["Det här handlar om mig, eller hur?", "Jag kan inte just nu.", "Alla får uppmärksamhet utom jag."],
+    "nellie": ["Gulligt. 🙃", "Intressant val att lägga ut det här.", "Jag säger ingenting."],
+    "majvor": ["Berätta MER 👀", "Vem mer var där? Frågar åt en vän.", "Jag hörde en annan version. ☕"],
+    "tobbe": ["Har du en källa på det?", "Det här är egentligen en politisk fråga.", "Jag har en graf om precis det."],
+    "farida": ["Jag håller inte med. Återkommer med varför.", "Nja.", "Det beror väl på vem som betalar?"],
+    "pim": ["ÄLSKAR detta!! 💛", "Heja dig! 🌈", "Så fint att du delar!!"],
+    "rasmus": ["Fel.", "Ananas hade löst det.", "Modigt att erkänna."],
+    "sture": ["Har detta något med cykelrummet att göra?", "Noterat. 😤"],
+    "dennis": ["Protein löser det. 💪", "Och benen då?"],
+    "greta": ["Det där kräver en bulle 🥐", "Jag kommer över med fika!"],
+    "kevin": ["gg", "lol same", "respawn och försök igen"],
+    "agneta": ["Sylvester håller med. 🐈", "Katterna har röstat nej."],
+    "harriet": ["Misstänkt.", "Det här är ingen slump."],
+    "elias": ["Borde plugga men läser det här.", "kan relatera"],
+    "gunnel": ["VAD FINT. KRAM", "VEM ÄR DU"],
+    "lova": ["obsessed ✨", "vilket ljus!"],
+    "jordan": ["this is so real", "is this a fika thing?"],
+    "chloe": ["adding this to a playlist", "oh no. anyway, hugs 🎧"],
+    "marco": ["Mamma mia.", "As long as nobody broke the spaghetti."],
+    "sam": ["ship it 🚀", "have you tried turning it off and on?"],
+}
+# Små tillägg på slutet, så att samma mening inte låter likadan varje gång
+ENDINGS = ["", "", "", " Bara så ni vet.", " Diskutera.", " Tack för mig.", " 🙃", " Jag bara säger.", " Puss."]
+ENGLISH_ENDINGS = ["", "", "", " Anyway.", " Just saying.", " 🙃", " Thoughts?"]
+ENGLISH = ["jordan", "chloe", "marco", "sam"]
+PICTURE_OF = {  # vem som ibland lägger ut en bild, och vilken
+    "greta": ("fika", ["Dagens bak 🥐", "Fikapaus. Stör ej."]),
+    "agneta": ("cat", ["Chefen sover.", "Han VET att jag fotar."]),
+    "lova": ("sunset", ["Inget filter. (Tre filter.)", "Himlen levererade ✨"]),
+    "rasmus": ("pizza", ["Konst. Säg inte emot.", "Middag för vinnare."]),
+    "sture": ("bike", ["Bevisbild nummer ett. 😤", "Cykeln står fel. Igen."]),
+    "marco": ("pasta", ["This is how it's done.", "Sunday. Sauce. Silence."]),
+}
+
+
+def compose(key, viewer_name, used):
+    """En ny text i den personens stil som inte står i used, eller None."""
+    for _ in range(20):
+        words = {slot: random.choice(options) for slot, options in WORDS.items()}
+        text = random.choice(LINES[key]).format(**words, du=viewer_name.split()[0])
+        text = text[0].upper() + text[1:]
+        ending = random.choice(ENGLISH_ENDINGS if key in ENGLISH else ENDINGS)
+        if text + ending not in used:
+            return text + ending
+    return None
+
+
+def writers(conn):
+    """Bottarna i databasen, som (id, kortnamn)."""
+    keys = {name: key for key, _, name, *_ in BOTS}
+    return [(row["id"], keys[row["name"]]) for row in conn.execute("SELECT id, name FROM users WHERE is_bot")
+            if row["name"] in keys]
+
+
+def new_post(conn, circle, viewer_name):
+    """Ett färskt inlägg, oftast från en bot som är vän med den som tittar.
+    Ger (bot-id, inläggs-id), eller None."""
+    if not ENABLED:
+        return None
+    latest = conn.execute("SELECT user_id FROM posts ORDER BY id DESC LIMIT 1").fetchone()
+    candidates = [w for w in writers(conn) if not (latest and w[0] == latest["user_id"])]
+    friends = [w for w in candidates if w[0] in circle]
+    if friends and random.random() < 0.6:
+        candidates = friends
+    if not candidates:
+        return None
+    bot_id, key = random.choices(candidates, [3 if key in LOUD else 1 for _, key in candidates])[0]
+    recent = {row["text"] for row in conn.execute("SELECT text FROM posts ORDER BY id DESC LIMIT 100")}
+    text = compose(key, viewer_name, recent)
+    return (bot_id, insert(conn, "posts", user_id=bot_id, text=text)) if text else None
+
+
+def older_posts(conn, uploads, authors, before, count, viewer_name):
+    """Fyller på längst ner i flödet med inlägg äldre än before, så att det aldrig tar slut.
+    authors = vilka som får skriva (None = alla bottar). Ger [(bot-id, inläggs-id)]."""
+    if not ENABLED:
+        return []
+    everyone = writers(conn)
+    allowed = [w for w in everyone if authors is None or w[0] in authors]
+    if not allowed:
+        return []
+    moment = datetime.strptime(before, "%Y-%m-%d %H:%M:%S")
+    used = {row["text"] for row in conn.execute("SELECT text FROM posts ORDER BY created_at LIMIT 200")}
+    made = []
+    for _ in range(count):
+        moment -= timedelta(minutes=random.randint(5, 90))
+        bot_id, key = random.choice(allowed)
+        image = None
+        if key in PICTURE_OF and random.random() < 0.3:
+            kind, captions = PICTURE_OF[key]
+            image, text = save_drawing(uploads, kind), random.choice(captions)
+        else:
+            text = compose(key, viewer_name, used) or compose(key, viewer_name, set())
+        used.add(text)
+        post_id = insert(conn, "posts", user_id=bot_id, text=text, image=image, created_at=stamp(moment))
+        others = [w for w in everyone if w[0] != bot_id]
+        for other, _ in random.sample(others, random.randint(0, min(8, len(others)))):
+            insert(conn, "post_reactions", post_id=post_id, user_id=other, emoji=random.choice(REACTIONS),
+                   created_at=stamp(moment))
+        for other, other_key in random.sample(others, random.choice([0, 0, 1, 1, 2, 3])):
+            insert(conn, "comments", post_id=post_id, user_id=other, text=random.choice(REPLIES[other_key]),
+                   created_at=stamp(moment + timedelta(minutes=random.randint(1, 4))))
+        made.append((bot_id, post_id))
+    return made

@@ -3,6 +3,12 @@ const storyEditor = (() => {
   const W = 720;
   const H = 1280;
   const HANDLE = 22; // storlekshandtagets radie på duken
+  const MIN = 80; // minsta bredd och höjd på en bild
+  const MAX = 4000;
+  // Var handtagen sitter: -1 = vänster/uppe, 0 = mitten, 1 = höger/nere.
+  // Hörnen behåller proportionerna, sidorna (bara bilder) drar åt ett håll.
+  const CORNERS = [[1, 1], [-1, 1], [1, -1], [-1, -1]];
+  const SIDES = [[1, 0], [-1, 0], [0, 1], [0, -1]];
   const EMOJIS = "😀 😂 🥰 😎 😭 😡 🤔 😴 🥳 😱 🙄 👍 👏 🙌 💪 👀 ❤️ 💔 🔥 ✨ 🎉 🎂 ☕ 🍕 🌧️ ☀️ ❄️ 🌸 🐶 🐱 ⚽ 🎵".split(" ");
   const COLORS = ["#ffffff", "#000000", "#7c4dff", "#ff5c8a", "#ffd54a", "#3ddc97", "#29b6f6", "#ff7043"];
 
@@ -48,8 +54,8 @@ const storyEditor = (() => {
     let width;
     let height;
     if (item.kind === "photo") {
-      width = item.img.naturalWidth * item.scale;
-      height = item.img.naturalHeight * item.scale;
+      width = item.img.naturalWidth * item.sx;
+      height = item.img.naturalHeight * item.sy;
     } else {
       const lines = rows(item);
       width = Math.max(item.size, ...lines.map((line) => ctx.measureText(line).width));
@@ -58,12 +64,26 @@ const storyEditor = (() => {
     return { left: item.x - width / 2, top: item.y - height / 2, width, height };
   }
 
-  // Handtaget sitter nere till höger, men aldrig utanför duken
-  const handleOf = (b) => ({
-    x: clamp(b.left + b.width, HANDLE, W - HANDLE),
-    y: clamp(b.top + b.height, HANDLE, H - HANDLE),
-  });
-  const onHandle = (point) => selected && distance(point, handleOf(box(selected))) <= HANDLE * 1.6;
+  // Bilder har handtag i hörn och på sidor, text och emojis ett nere till höger. Aldrig utanför duken.
+  function handlesOf(item) {
+    const b = box(item);
+    const places = item.kind === "photo" ? [...CORNERS, ...SIDES] : [CORNERS[0]];
+    return places.map(([dx, dy]) => ({
+      dx,
+      dy,
+      x: clamp(b.left + (b.width * (dx + 1)) / 2, HANDLE, W - HANDLE),
+      y: clamp(b.top + (b.height * (dy + 1)) / 2, HANDLE, H - HANDLE),
+    }));
+  }
+
+  // Det närmaste handtaget under musen, eller null
+  function handleAt(point) {
+    if (!selected) return null;
+    const near = handlesOf(selected).filter((h) => distance(point, h) <= HANDLE * (h.dx && h.dy ? 1.6 : 1.2));
+    return near.sort((a, b) => distance(point, a) - distance(point, b))[0] || null;
+  }
+
+  const cursorFor = ({ dx, dy }) => (!dy ? "ew-resize" : !dx ? "ns-resize" : dx === dy ? "nwse-resize" : "nesw-resize");
 
   // Det översta som ligger under musen
   function hit(point) {
@@ -81,6 +101,7 @@ const storyEditor = (() => {
     ctx.fillStyle = background;
     ctx.fillRect(0, 0, W, H);
     if (photo) {
+      if (photo.fill) ctx.drawImage(photo.backdrop, 0, 0);
       const b = box(photo);
       ctx.drawImage(photo.img, b.left, b.top, b.width, b.height);
     }
@@ -112,14 +133,15 @@ const storyEditor = (() => {
     ctx.strokeStyle = "#ffffff";
     ctx.strokeRect(x, y, width, height);
     ctx.setLineDash([]);
-    const handle = handleOf(b);
-    ctx.beginPath();
-    ctx.arc(handle.x, handle.y, HANDLE, 0, 2 * Math.PI);
-    ctx.fillStyle = "#ffffff";
-    ctx.fill();
-    ctx.lineWidth = 8;
-    ctx.strokeStyle = "#7c4dff";
-    ctx.stroke();
+    for (const handle of handlesOf(selected)) {
+      ctx.beginPath();
+      ctx.arc(handle.x, handle.y, handle.dx && handle.dy ? HANDLE : HANDLE * 0.75, 0, 2 * Math.PI);
+      ctx.fillStyle = "#ffffff";
+      ctx.fill();
+      ctx.lineWidth = 8;
+      ctx.strokeStyle = "#7c4dff";
+      ctx.stroke();
+    }
     ctx.restore();
   }
 
@@ -158,21 +180,47 @@ const storyEditor = (() => {
     select(null);
   }
 
-  // Som hela bakgrunden måste bilden alltid täcka duken
-  function keepCovering() {
-    const { naturalWidth, naturalHeight } = photo.img;
-    photo.scale = Math.max(photo.scale, W / naturalWidth, H / naturalHeight);
-    const halfWidth = (naturalWidth * photo.scale) / 2;
-    const halfHeight = (naturalHeight * photo.scale) / 2;
-    photo.x = clamp(photo.x, W - halfWidth, halfWidth);
-    photo.y = clamp(photo.y, H - halfHeight, halfHeight);
+  // Hela bilden syns, mitt på duken, i sina egna proportioner
+  function fit(item) {
+    item.sx = item.sy = Math.min(W / item.img.naturalWidth, H / item.img.naturalHeight);
+    item.x = W / 2;
+    item.y = H / 2;
   }
 
-  function resize(item, value) {
-    if (item.kind === "photo") {
-      item.scale = clamp(value, 80 / item.img.naturalWidth, 4000 / item.img.naturalWidth);
-    } else {
-      item.size = clamp(value, 24, 500);
+  // En suddig förstoring av bilden som täcker hela duken, ritas bakom den riktiga
+  function blurred(img) {
+    const back = document.createElement("canvas");
+    back.width = W;
+    back.height = H;
+    const context = back.getContext("2d");
+    const scale = Math.max(W / img.naturalWidth, H / img.naturalHeight) * 1.3; // extra så att kanterna inte tonar ut
+    const width = img.naturalWidth * scale;
+    const height = img.naturalHeight * scale;
+    context.filter = "blur(40px) brightness(0.8)";
+    context.drawImage(img, (W - width) / 2, (H - height) / 2, width, height);
+    return back;
+  }
+
+  // Dra i ett handtag. drag.box är rutan som den såg ut när man tog tag.
+  function resize(point) {
+    const { handle, box: start } = drag;
+    if (handle.dx && handle.dy) { // hörn: allt växer lika mycket
+      const factor = distance(point, selected) / drag.distance;
+      if (selected !== photo) {
+        selected.size = clamp(drag.size * factor, 24, 500);
+        return;
+      }
+      const limited = clamp(factor, MIN / Math.min(start.width, start.height), MAX / Math.max(start.width, start.height));
+      photo.sx = drag.sx * limited;
+      photo.sy = drag.sy * limited;
+    } else if (handle.dx) { // vänster eller höger sida: den motsatta ligger still
+      const width = clamp(start.width + handle.dx * (point.x - drag.from.x), MIN, MAX);
+      photo.sx = width / photo.img.naturalWidth;
+      photo.x = start.left + start.width / 2 + (handle.dx * (width - start.width)) / 2;
+    } else { // över- eller undersidan
+      const height = clamp(start.height + handle.dy * (point.y - drag.from.y), MIN, MAX);
+      photo.sy = height / photo.img.naturalHeight;
+      photo.y = start.top + start.height / 2 + (handle.dy * (height - start.height)) / 2;
     }
   }
 
@@ -221,11 +269,16 @@ const storyEditor = (() => {
 
   canvas.addEventListener("pointerdown", (event) => {
     const point = pointAt(event);
-    if (onHandle(point)) {
+    const handle = handleAt(point);
+    if (handle) {
       drag = {
-        resize: true,
-        from: Math.max(distance(point, selected), 1),
-        start: selected.kind === "photo" ? selected.scale : selected.size,
+        handle,
+        from: point,
+        box: box(selected),
+        distance: Math.max(distance(point, selected), 1),
+        size: selected.size,
+        sx: selected.sx,
+        sy: selected.sy,
       };
     } else {
       select(hit(point));
@@ -237,16 +290,16 @@ const storyEditor = (() => {
   canvas.addEventListener("pointermove", (event) => {
     const point = pointAt(event);
     if (!drag || !selected) {
-      canvas.style.cursor = onHandle(point) ? "nwse-resize" : hit(point) ? "move" : "default";
+      const handle = handleAt(point);
+      canvas.style.cursor = handle ? cursorFor(handle) : hit(point) ? "move" : "default";
       return;
     }
-    if (drag.resize) {
-      resize(selected, (drag.start * distance(point, selected)) / drag.from);
+    if (drag.handle) {
+      resize(point);
     } else {
       selected.x = clamp(point.x + drag.dx, 0, W);
       selected.y = clamp(point.y + drag.dy, 0, H);
     }
-    if (selected === photo && photo.fill) keepCovering();
     draw();
   });
 
@@ -279,8 +332,8 @@ const storyEditor = (() => {
     const url = URL.createObjectURL(file);
     img.onload = () => {
       URL.revokeObjectURL(url);
-      const scale = Math.min(W / img.naturalWidth, H / img.naturalHeight); // hela bilden syns
-      photo = { kind: "photo", img, scale, x: W / 2, y: H / 2, fill: false };
+      photo = { kind: "photo", img, fill: false };
+      fit(photo);
       select(photo);
     };
     img.onerror = () => {
@@ -291,12 +344,9 @@ const storyEditor = (() => {
   });
 
   $("#story-fill").addEventListener("change", (event) => {
-    const { naturalWidth, naturalHeight } = photo.img;
-    const fit = event.target.checked ? Math.max : Math.min;
     photo.fill = event.target.checked;
-    photo.scale = fit(W / naturalWidth, H / naturalHeight);
-    photo.x = W / 2;
-    photo.y = H / 2;
+    if (photo.fill) photo.backdrop ||= blurred(photo.img);
+    fit(photo);
     draw();
   });
 

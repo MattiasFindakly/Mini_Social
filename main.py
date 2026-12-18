@@ -4,6 +4,7 @@ import re
 import secrets
 import sqlite3
 import threading
+import time
 from bisect import insort
 from collections import Counter, defaultdict
 from contextlib import asynccontextmanager, contextmanager
@@ -128,6 +129,10 @@ def init_db():
                 image TEXT,
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 edited_at TEXT
+            );
+            CREATE TABLE IF NOT EXISTS settings (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
             );
             CREATE TABLE IF NOT EXISTS friendships (
                 from_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -255,6 +260,34 @@ async def lifespan(app):
 
 
 app = FastAPI(title="Vimmel", lifespan=lifespan)
+
+
+# ---------- Bottarnas tempo ----------
+
+TEMPOS = {"paus": 0, "lugnt": 120, "lagom": 40, "livligt": 12}  # sekunder mellan nya inlägg
+LIVE_SCALE = float(os.environ.get("VIMMEL_LIVE", "1"))  # för tester: 0 = inget nytt, 0.1 = tio gånger fortare
+tick_lock = threading.Lock()
+last_bot_post = 0.0
+
+
+def get_tempo(conn):
+    row = conn.execute("SELECT value FROM settings WHERE key = 'tempo'").fetchone()
+    return row["value"] if row else "lagom"
+
+
+def bot_tick(viewer):
+    """Sidan frågar efter nytt var femte sekund, och då får bottarna en chans att skriva.
+    Har ingen Vimmel öppet händer alltså ingenting."""
+    global last_bot_post
+    with tick_lock:
+        with db() as conn:
+            seconds = TEMPOS[get_tempo(conn)] * LIVE_SCALE
+            if not seconds or time.monotonic() - last_bot_post < seconds:
+                return
+            new = bots.new_post(conn, memory.circle(viewer["id"]), viewer["name"])
+        if new:
+            last_bot_post = time.monotonic()
+            memory.add_post(*new)
 
 
 # ---------- Hjälpfunktioner ----------
@@ -716,6 +749,31 @@ def list_posts(
 ):
     """En sida inlägg, nyast först. feed=friends ger dina och vänners.
     before=id ger nästa sida."""
+    posts = read_page(feed, author, before, user)
+    # Längst ner i flödet har bottarna mer att visa, äldre saker, så att det inte tar slut
+    if before is not None and not author and len(posts) < PAGE_SIZE:
+        with tick_lock:
+            posts = read_page(feed, author, before, user)
+            if len(posts) < PAGE_SIZE:
+                oldest = posts[-1]["id"] if posts else before
+                if add_older_posts(feed, oldest, PAGE_SIZE - len(posts), user):
+                    posts = read_page(feed, author, before, user)
+    return posts
+
+
+def add_older_posts(feed, oldest_id, count, viewer):
+    with db() as conn:
+        row = conn.execute("SELECT created_at FROM posts WHERE id = ?", (oldest_id,)).fetchone()
+        if row is None:
+            return False
+        authors = memory.circle(viewer["id"]) if feed == "friends" else None
+        made = bots.older_posts(conn, UPLOADS, authors, row["created_at"], count, viewer["name"])
+    for new in made:
+        memory.add_post(*new)
+    return bool(made)
+
+
+def read_page(feed, author, before, user):
     with db() as conn:
         last = None  # (tid, id) för det sista inlägget på förra sidan
         if before is not None:
@@ -743,6 +801,35 @@ def list_posts(
                 (*values, PAGE_SIZE)
             ).fetchall()
         return posts_to_dicts(conn, rows, user["id"])
+
+
+@app.get("/api/updates")
+def updates(after: int = 0, feed: str = "all", user=Depends(current_user)):
+    """Nya inlägg sedan det översta man har (after)."""
+    bot_tick(user)
+    page = list_posts(feed=feed, author=None, before=None, user=user)
+    ids = [post["id"] for post in page]
+    return page[:ids.index(after)] if after in ids else page
+
+
+class Tempo(BaseModel):
+    tempo: str
+
+
+@app.get("/api/tempo")
+def read_tempo(user=Depends(current_user)):
+    with db() as conn:
+        return {"tempo": get_tempo(conn)}
+
+
+@app.put("/api/tempo")
+def set_tempo(data: Tempo, user=Depends(current_user)):
+    if data.tempo not in TEMPOS:
+        raise HTTPException(400, "Okänt tempo")
+    with db() as conn:
+        conn.execute("INSERT INTO settings (key, value) VALUES ('tempo', ?) "
+                     "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (data.tempo,))
+    return {"tempo": data.tempo}
 
 
 @app.post("/api/posts", status_code=201)

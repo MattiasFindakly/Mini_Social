@@ -56,7 +56,17 @@
         <span id="me-name"></span>
       </a>
       <a id="home-link" class="logo" href="#/">Vimmel</a>
-      <button type="button" id="logout" class="button secondary">Logga ut</button>
+      <div class="top-right">
+        <label class="inline tempo">Bottarnas tempo
+          <select id="tempo">
+            <option value="paus">⏸ Pausat</option>
+            <option value="lugnt">🐢 Lugnt</option>
+            <option value="lagom" selected>🚶 Lagom</option>
+            <option value="livligt">🐇 Livligt</option>
+          </select>
+        </label>
+        <button type="button" id="logout" class="button secondary">Logga ut</button>
+      </div>
     </header>
 
     <div class="layout">
@@ -93,7 +103,7 @@
 
           <div id="posts"></div>
           <p id="no-posts" class="muted empty" hidden></p>
-          <button type="button" id="more-posts" class="button secondary more" hidden>Visa fler</button>
+          <p id="more-posts" class="muted empty" hidden>Hämtar fler…</p>
         </div>
 
         <!-- En profil -->
@@ -126,7 +136,7 @@
           </div>
           <div id="profile-posts"></div>
           <p id="no-profile-posts" class="muted empty" hidden></p>
-          <button type="button" id="more-profile-posts" class="button secondary more" hidden>Visa fler</button>
+          <p id="more-profile-posts" class="muted empty" hidden>Hämtar fler…</p>
         </div>
         <p id="profile-error" class="muted empty" hidden></p>
       </main>
@@ -193,7 +203,7 @@
             <p class="tool-label">Bakgrundsfärg</p>
             <div id="story-backgrounds" class="swatches"></div>
           </div>
-          <p class="muted small">Dra för att flytta. Dra i den runda pricken för att ändra storlek.</p>
+          <p class="muted small">Dra för att flytta. Dra i en prick för att ändra storlek. På bilder behåller hörnen formen, sidorna drar ut.</p>
           </div>
           <p class="error" role="alert"></p>
           <div class="actions">
