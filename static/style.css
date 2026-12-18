@@ -341,6 +341,14 @@ label.chip { cursor: pointer; }
 .likes-row { display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: 12px; font-size: 14px; }
 .more { display: block; margin: 16px auto 0; }
 
+/* Vänförslag */
+#suggestion-list { display: flex; flex-direction: column; gap: 14px; margin-top: 14px; }
+.suggestion { display: flex; align-items: center; gap: 8px; }
+.suggestion .person { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.suggestion .button { flex-shrink: 0; padding: 6px 10px; font-size: 13px; }
+.suggestion .button:disabled { cursor: default; }
+#no-suggestions { margin-top: 14px; }
+
 /* Vänner */
 .friendship { display: flex; align-items: center; gap: 10px; margin-top: 16px; }
 .friendship:empty { display: none; }

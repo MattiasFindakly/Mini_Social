@@ -701,6 +701,7 @@ async function setFriendship(user, method) {
   }
   if (!me) return;
   loadRequests();
+  loadSuggestions();
   refresh();
 }
 
@@ -724,6 +725,46 @@ async function loadRequests() {
   try {
     const users = await api("friend-requests");
     if (current === view) renderRequests(users);
+  } catch {
+    // syns ändå nästa gång man byter sida
+  }
+}
+
+// ---------- Vänförslag ----------
+
+function suggestionReason({ mutual, interests }) {
+  const reasons = [];
+  if (mutual) reasons.push(mutual === 1 ? "1 gemensam vän" : `${mutual} gemensamma vänner`);
+  if (interests.length) reasons.push(`Gillar också ${interests.slice(0, 2).join(", ")}`);
+  return reasons.join(" · ") || "Nytt ansikte";
+}
+
+function suggestionRow(user) {
+  const row = el("div", "suggestion");
+  const add = button("button secondary", "Lägg till", async () => {
+    add.disabled = true;
+    try {
+      // Raden står kvar så att man ser att det gick
+      const { friend_status } = await api(`friends/${user.username}`, {}, "POST");
+      add.textContent = friend_status === "friends" ? "✓ Vänner" : "Skickad ✓";
+      loadRequests();
+      if (address().username === user.username) loadProfile(user.username);
+    } catch (e) {
+      add.disabled = false;
+      alert(e.message);
+    }
+  });
+  row.append(person(user, suggestionReason(user)), add);
+  return row;
+}
+
+async function loadSuggestions() {
+  const current = view;
+  try {
+    const users = await api("suggestions");
+    if (current !== view) return;
+    $("#suggestion-list").replaceChildren(...users.map(suggestionRow));
+    $("#no-suggestions").hidden = users.length > 0;
   } catch {
     // syns ändå nästa gång man byter sida
   }
@@ -946,6 +987,7 @@ function route() {
   closeDialogs();
   const { username, explore } = address();
   loadRequests();
+  loadSuggestions();
   $("#home").hidden = Boolean(username);
   $("#profile-error").hidden = true;
   if (!username) {
@@ -989,7 +1031,10 @@ function showAuth() {
   clearSearch();
   renderRequests([]);
   document.querySelectorAll("#app form").forEach((form) => form.reset());
-  for (const id of ["#stories", "#posts", "#profile-posts", "#friend-list"]) $(id).replaceChildren();
+  for (const id of ["#stories", "#posts", "#profile-posts", "#friend-list", "#suggestion-list"]) {
+    $(id).replaceChildren();
+  }
+  $("#no-suggestions").hidden = true;
   $("#no-posts").hidden = true;
   $("#more-posts").hidden = true;
   $("#more-profile-posts").hidden = true;

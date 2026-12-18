@@ -34,6 +34,7 @@
   Händelserna högst upp följer fliken.
 - Flödet räknas ut med datastrukturer i minnet (vänner och inläggs-id per person).
 - Vänförslag: gemensamma vänner först, sedan gemensamma intressen.
+  Högst 5. Räcker det inte fylls det på med de nyaste kontona, så att rutan inte står tom.
 
 **Profil**
 - Namn, profilbild, omslagsbild, beskrivning, intressen, humörstatus, vänner, inlägg.
@@ -69,7 +70,7 @@ Varje steg får både funktion och webbsida, så att det går att testa i webbl�
 - [x] 5. Ändra, ta bort och bygg vidare
 - [x] 6. Vänner: förfrågningar, ta bort vän, och valet "Vänner" för bygg vidare
 - [x] 7. Flöde, Upptäck och Gillade
-- [ ] 8. Vänförslag
+- [x] 8. Vänförslag
 - [ ] 9. Bottar: 20 karaktärer med ritade bilder
 - [ ] 10. Bottarna lever i bakgrunden: tempo-reglage och drama
 - [ ] 11. Aviseringar och automatisk uppdatering

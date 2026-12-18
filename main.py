@@ -5,7 +5,7 @@ import secrets
 import sqlite3
 import threading
 from bisect import insort
-from collections import defaultdict
+from collections import Counter, defaultdict
 from contextlib import asynccontextmanager, contextmanager
 from itertools import islice
 from pathlib import Path
@@ -32,6 +32,7 @@ REACTIONS = ["❤️", "😂", "😮", "😢", "🔥"]
 EXTEND_CHOICES = ["none", "friends", "all"]  # vem får bygga vidare
 LIKE_EMOJI = "❤️"  # den reaktion som räknas som "gillad"
 PAGE_SIZE = 20     # inlägg per sida
+SUGGESTIONS = 5    # vänförslag som visas
 INTERESTS = ["Mat", "Fika", "Gaming", "Träning", "Musik", "Film", "Djur",
              "Resor", "Mode", "Böcker", "Foto", "Natur", "Teknik", "Politik"]
 
@@ -148,10 +149,10 @@ def init_db():
         add_column(conn, "users", "show_likes", "INTEGER NOT NULL DEFAULT 0")
 
 
-# ---------- Flödet i minnet ----------
+# ---------- Flöde och vänförslag i minnet ----------
 
-class FeedMemory:
-    """Vem som är vän med vem och vem som skrivit vad, hållet i minnet.
+class Memory:
+    """Vänskaper, inlägg och intressen, hållet i minnet.
 
     Läses från databasen när servern startar och uppdateras efter varje ändring.
     """
@@ -160,11 +161,17 @@ class FeedMemory:
         self.lock = threading.Lock()     # flera anrop kan pågå samtidigt
         self.friends = defaultdict(set)  # person -> vänner
         self.posts = defaultdict(list)   # person -> egna inläggs-id, äldst först
+        self.interests = {}              # person -> intressen
+        self.members = defaultdict(set)  # intresse -> personer
 
     def load(self):
         with db() as conn, self.lock:
             self.friends.clear()
             self.posts.clear()
+            self.interests.clear()
+            self.members.clear()
+            for row in conn.execute("SELECT id, interests FROM users"):
+                self._set_interests(row["id"], row["interests"])
             for row in conn.execute("SELECT from_id, to_id FROM friendships WHERE accepted"):
                 self.friends[row["from_id"]].add(row["to_id"])
                 self.friends[row["to_id"]].add(row["from_id"])
@@ -187,6 +194,33 @@ class FeedMemory:
             change(self.friends[a], b)
             change(self.friends[b], a)
 
+    def _set_interests(self, user_id, text):  # anroparen håller låset
+        for interest in self.interests.pop(user_id, ()):
+            self.members[interest].discard(user_id)
+        self.interests[user_id] = set(filter(None, text.split(",")))
+        for interest in self.interests[user_id]:
+            self.members[interest].add(user_id)
+
+    def sync_interests(self, user_id):
+        with self.lock, db() as conn:
+            row = conn.execute("SELECT interests FROM users WHERE id = ?", (user_id,)).fetchone()
+            self._set_interests(user_id, row["interests"])
+
+    def suggestions(self, user_id, skip, limit):
+        """[(person, antal gemensamma vänner, gemensamma intressen)], bäst först.
+
+        Flest gemensamma vänner väger tyngst, sedan flest gemensamma intressen.
+        """
+        with self.lock:
+            mutual = Counter(other for friend in self.friends.get(user_id, ())
+                             for other in self.friends.get(friend, ()))
+            mine = self.interests.get(user_id, set())
+            shared = Counter(other for interest in mine for other in self.members[interest])
+            candidates = (mutual.keys() | shared.keys()) - skip
+            best = heapq.nlargest(limit, candidates, key=lambda p: (mutual[p], shared[p], p))
+            return [(p, mutual[p], [i for i in INTERESTS if i in mine and i in self.interests.get(p, ())])
+                    for p in best]
+
     def circle(self, user_id):
         """Du själv och dina vänner."""
         with self.lock:
@@ -203,7 +237,7 @@ class FeedMemory:
             return list(islice(newest_first, limit))
 
 
-memory = FeedMemory()
+memory = Memory()
 
 
 @asynccontextmanager
@@ -502,6 +536,32 @@ def friend_requests(user=Depends(current_user)):
             (user["id"],),
         ).fetchall()
     return [public_user(row) for row in rows]
+
+
+@app.get("/api/suggestions")
+def suggestions(user=Depends(current_user)):
+    """Personer du kanske vill bli vän med."""
+    with db() as conn:
+        # Inga förslag på dig själv, vänner eller någon med en obesvarad förfrågan
+        skip = {user["id"]}
+        for row in conn.execute("SELECT from_id, to_id FROM friendships WHERE ? IN (from_id, to_id)",
+                                (user["id"],)):
+            skip.update((row["from_id"], row["to_id"]))
+        found = memory.suggestions(user["id"], skip, SUGGESTIONS)
+        if len(found) < SUGGESTIONS:
+            # Fyll på med de nyaste, så att rutan inte står tom
+            used = [*skip, *(person_id for person_id, _, _ in found)]
+            marks = ",".join("?" * len(used))
+            newest = conn.execute(
+                f"SELECT id FROM users WHERE id NOT IN ({marks}) ORDER BY id DESC LIMIT ?",
+                (*used, SUGGESTIONS - len(found)),
+            )
+            found += [(row["id"], 0, []) for row in newest]
+        result = []
+        for person_id, mutual, shared in found:
+            row = conn.execute("SELECT * FROM users WHERE id = ?", (person_id,)).fetchone()
+            result.append({**public_user(row), "mutual": mutual, "interests": shared})
+        return result
 
 
 # ---------- Reaktioner ----------
@@ -1016,6 +1076,7 @@ def update_profile(
             conn.execute(f"UPDATE users SET {column} = ? WHERE id = ?", (write_image(image), user["id"]))
         row = conn.execute("SELECT * FROM users WHERE id = ?", (user["id"],)).fetchone()
         result = profile_to_dict(conn, row, user)
+    memory.sync_interests(user["id"])
     for column in images:
         delete_image(old[column])
     return result
