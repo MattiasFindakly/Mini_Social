@@ -1,8 +1,13 @@
+import heapq
 import os
 import re
 import secrets
 import sqlite3
+import threading
+from bisect import insort
+from collections import defaultdict
 from contextlib import asynccontextmanager, contextmanager
+from itertools import islice
 from pathlib import Path
 
 from argon2 import PasswordHasher
@@ -25,6 +30,8 @@ MAX_MOOD_LENGTH = 60
 MAX_COMMENT_LENGTH = 1000
 REACTIONS = ["❤️", "😂", "😮", "😢", "🔥"]
 EXTEND_CHOICES = ["none", "friends", "all"]  # vem får bygga vidare
+LIKE_EMOJI = "❤️"  # den reaktion som räknas som "gillad"
+PAGE_SIZE = 20     # inlägg per sida
 INTERESTS = ["Mat", "Fika", "Gaming", "Träning", "Musik", "Film", "Djur",
              "Resor", "Mode", "Böcker", "Foto", "Natur", "Teknik", "Politik"]
 
@@ -133,11 +140,71 @@ def init_db():
         add_column(conn, "users", "bio", "TEXT NOT NULL DEFAULT ''")
         add_column(conn, "users", "mood", "TEXT NOT NULL DEFAULT ''")
         add_column(conn, "users", "interests", "TEXT NOT NULL DEFAULT ''")
+        add_column(conn, "users", "show_likes", "INTEGER NOT NULL DEFAULT 0")
+
+
+# ---------- Flödet i minnet ----------
+
+class FeedMemory:
+    """Vem som är vän med vem och vem som skrivit vad, hållet i minnet.
+
+    Läses från databasen när servern startar och uppdateras efter varje ändring.
+    """
+
+    def __init__(self):
+        self.lock = threading.Lock()     # flera anrop kan pågå samtidigt
+        self.friends = defaultdict(set)  # person -> vänner
+        self.posts = defaultdict(list)   # person -> egna inläggs-id, äldst först
+
+    def load(self):
+        with db() as conn, self.lock:
+            self.friends.clear()
+            self.posts.clear()
+            for row in conn.execute("SELECT from_id, to_id FROM friendships WHERE accepted"):
+                self.friends[row["from_id"]].add(row["to_id"])
+                self.friends[row["to_id"]].add(row["from_id"])
+            for row in conn.execute("SELECT id, user_id FROM posts ORDER BY id"):
+                self.posts[row["user_id"]].append(row["id"])
+
+    def add_post(self, user_id, post_id):
+        with self.lock:
+            insort(self.posts[user_id], post_id)
+
+    def remove_post(self, user_id, post_id):
+        with self.lock:
+            if post_id in self.posts[user_id]:
+                self.posts[user_id].remove(post_id)
+
+    def sync_friends(self, a, b):
+        """Läser av databasen, så att minnet blir rätt även om två ändringar sker samtidigt."""
+        with self.lock, db() as conn:
+            change = set.add if friend_status(conn, a, b) == "friends" else set.discard
+            change(self.friends[a], b)
+            change(self.friends[b], a)
+
+    def circle(self, user_id):
+        """Du själv och dina vänner."""
+        with self.lock:
+            return {user_id, *self.friends.get(user_id, ())}
+
+    def feed(self, user_id, before, limit):
+        """De nyaste inläggen från dig och dina vänner. Högre id = nyare."""
+        people = self.circle(user_id)
+        with self.lock:
+            # Varje persons lista är redan sorterad, så de behöver bara flätas ihop
+            newest_first = heapq.merge(*(reversed(self.posts.get(p, [])) for p in people), reverse=True)
+            if before is not None:
+                newest_first = (i for i in newest_first if i < before)
+            return list(islice(newest_first, limit))
+
+
+memory = FeedMemory()
 
 
 @asynccontextmanager
 async def lifespan(app):
     init_db()
+    memory.load()
     yield
 
 
@@ -397,14 +464,15 @@ def add_friend(username: str, user=Depends(current_user)):
         other = user_by_name(conn, username)
         if other["id"] == user["id"]:
             raise HTTPException(400, "Du kan inte bli vän med dig själv")
-        row = friendship(conn, user["id"], other["id"])
-        if row is None:
-            conn.execute("INSERT INTO friendships (from_id, to_id) VALUES (?, ?)",
-                         (user["id"], other["id"]))
-        elif row["to_id"] == user["id"]:
-            conn.execute("UPDATE friendships SET accepted = 1 WHERE from_id = ? AND to_id = ?",
-                         (other["id"], user["id"]))
-        return {"friend_status": friend_status(conn, user["id"], other["id"])}
+        # Ignoreras om det redan finns en rad för paret (skriver först = inga krockar)
+        conn.execute("INSERT OR IGNORE INTO friendships (from_id, to_id) VALUES (?, ?)",
+                     (user["id"], other["id"]))
+        # Hade den andra redan frågat så är det här ett ja
+        conn.execute("UPDATE friendships SET accepted = 1 WHERE from_id = ? AND to_id = ?",
+                     (other["id"], user["id"]))
+        status = friend_status(conn, user["id"], other["id"])
+    memory.sync_friends(user["id"], other["id"])
+    return {"friend_status": status}
 
 
 @app.delete("/api/friends/{username}")
@@ -416,6 +484,7 @@ def remove_friend(username: str, user=Depends(current_user)):
             "DELETE FROM friendships WHERE (from_id = ? AND to_id = ?) OR (from_id = ? AND to_id = ?)",
             (user["id"], other["id"], other["id"], user["id"]),
         )
+    memory.sync_friends(user["id"], other["id"])
     return {"friend_status": "none"}
 
 
@@ -539,10 +608,33 @@ def posts_to_dicts(conn, rows, viewer_id):
 
 
 @app.get("/api/posts")
-def list_posts(author: str | None = None, user=Depends(current_user)):
-    where, values = ("WHERE users.username = ? ", (author,)) if author else ("", ())
+def list_posts(
+    feed: str = "all",
+    author: str | None = None,
+    before: int | None = None,
+    user=Depends(current_user),
+):
+    """En sida inlägg, nyast först. feed=friends ger dina och vänners.
+    before=id ger nästa sida."""
     with db() as conn:
-        rows = conn.execute(POSTS_SQL + where + "ORDER BY posts.id DESC LIMIT 50", values).fetchall()
+        if feed == "friends":
+            ids = memory.feed(user["id"], before, PAGE_SIZE)
+            marks = ",".join("?" * len(ids))
+            rows = conn.execute(
+                POSTS_SQL + f"WHERE posts.id IN ({marks}) ORDER BY posts.id DESC", ids
+            ).fetchall()
+        else:
+            conditions, values = [], []
+            if author:
+                conditions.append("users.username = ?")
+                values.append(author)
+            if before is not None:
+                conditions.append("posts.id < ?")
+                values.append(before)
+            where = "WHERE " + " AND ".join(conditions) + " " if conditions else ""
+            rows = conn.execute(
+                POSTS_SQL + where + "ORDER BY posts.id DESC LIMIT ?", (*values, PAGE_SIZE)
+            ).fetchall()
         return posts_to_dicts(conn, rows, user["id"])
 
 
@@ -561,7 +653,9 @@ def create_post(
             (user["id"], text, filename, extend),
         ).lastrowid
         row = conn.execute(POSTS_SQL + "WHERE posts.id = ?", (post_id,)).fetchone()
-        return posts_to_dicts(conn, [row], user["id"])[0]
+        result = posts_to_dicts(conn, [row], user["id"])[0]
+    memory.add_post(user["id"], post_id)
+    return result
 
 
 @app.put("/api/posts/{post_id}")
@@ -607,6 +701,7 @@ def delete_post(post_id: int, user=Depends(current_user)):
         ).fetchall()
         # Kommentarer, reaktioner och tillägg följer med (ON DELETE CASCADE)
         conn.execute("DELETE FROM posts WHERE id = ?", (post_id,))
+    memory.remove_post(user["id"], post_id)
     delete_images(images)
     return {"ok": True}
 
@@ -762,7 +857,7 @@ def delete_comment(comment_id: int, user=Depends(current_user)):
 # ---------- Händelser (stories) ----------
 
 @app.get("/api/stories")
-def list_stories(user=Depends(current_user)):
+def list_stories(feed: str = "all", user=Depends(current_user)):
     """Händelser från det senaste dygnet, samlade per person."""
     with db() as conn:
         rows = conn.execute("""
@@ -773,6 +868,9 @@ def list_stories(user=Depends(current_user)):
             WHERE stories.created_at > datetime('now', '-1 day')
             ORDER BY stories.id
         """).fetchall()
+    if feed == "friends":
+        circle = memory.circle(user["id"])
+        rows = [row for row in rows if row["id"] in circle]
     groups = {}
     for row in rows:
         group = groups.setdefault(row["id"], {"user": public_user(row), "stories": []})
@@ -829,7 +927,9 @@ def profile_to_dict(conn, row, viewer):
         "is_me": row["id"] == viewer["id"],
         "friend_status": friend_status(conn, viewer["id"], row["id"]),
         "friends": [public_user(friend) for friend in friends_of(conn, row["id"])],
+        "show_likes": bool(row["show_likes"]),
     }
+    profile["can_see_likes"] = profile["is_me"] or profile["show_likes"]
     if profile["is_me"]:
         profile["interest_options"] = INTERESTS
     return profile
@@ -839,6 +939,33 @@ def profile_to_dict(conn, row, viewer):
 def get_profile(username: str, user=Depends(current_user)):
     with db() as conn:
         return profile_to_dict(conn, user_by_name(conn, username), user)
+
+
+@app.get("/api/users/{username}/likes")
+def liked_posts(username: str, user=Depends(current_user)):
+    """Inläggen en person gett ❤️, senast gillade först."""
+    with db() as conn:
+        person = user_by_name(conn, username)
+        if person["id"] != user["id"] and not person["show_likes"]:
+            raise HTTPException(403, "Gillade inlägg är dolda")
+        rows = conn.execute(
+            POSTS_SQL + "JOIN post_reactions ON post_reactions.post_id = posts.id "
+            "WHERE post_reactions.user_id = ? AND post_reactions.emoji = ? "
+            "ORDER BY post_reactions.rowid DESC LIMIT 100",
+            (person["id"], LIKE_EMOJI),
+        ).fetchall()
+        return posts_to_dicts(conn, rows, user["id"])
+
+
+class ShowLikes(BaseModel):
+    show: bool
+
+
+@app.put("/api/settings/likes")
+def set_show_likes(data: ShowLikes, user=Depends(current_user)):
+    with db() as conn:
+        conn.execute("UPDATE users SET show_likes = ? WHERE id = ?", (data.show, user["id"]))
+    return {"show_likes": data.show}
 
 
 @app.post("/api/profile")

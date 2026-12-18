@@ -2,6 +2,7 @@ const $ = (selector) => document.querySelector(selector);
 
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 const STORY_MS = 5000;
+const PAGE_SIZE = 20; // samma som i main.py
 const REACTIONS = ["❤️", "😂", "😮", "😢", "🔥"]; // samma som i main.py
 
 let me = null;        // inloggad användare
@@ -428,6 +429,19 @@ function additionToggle(post, list, actions) {
 
 // ---------- Inlägg ----------
 
+// Fyller en lista med inlägg. more = hämta nästa sida och lägg den underst.
+async function fillList(list, moreButton, query, more) {
+  const current = view;
+  const last = more ? list.lastElementChild : null;
+  const posts = await api(`posts?${query}${last ? `&before=${last.dataset.id}` : ""}`);
+  if (current !== view) return;
+  const cards = posts.map(postCard);
+  if (last) list.append(...cards);
+  else list.replaceChildren(...cards);
+  moreButton.hidden = posts.length < PAGE_SIZE;
+  updateEmptyTexts();
+}
+
 function updateEmptyTexts() {
   $("#no-posts").hidden = $("#posts").childElementCount > 0;
   $("#no-profile-posts").hidden = $("#profile-posts").childElementCount > 0;
@@ -463,6 +477,7 @@ function extendRow(post) {
 
 function postCard(post) {
   const card = el("article", "card post");
+  card.dataset.id = post.id;
   const mine = post.user.id === me.id;
 
   const additions = el("div", "additions");
@@ -516,24 +531,25 @@ function postCard(post) {
   return card;
 }
 
-async function loadPosts() {
-  const current = view;
+async function loadPosts(more = false) {
+  const feed = address().explore ? "all" : "friends";
+  $("#more-posts").disabled = true;
   try {
-    const posts = await api("posts");
-    if (current !== view) return;
-    $("#posts").replaceChildren(...posts.map(postCard));
-    $("#no-posts").hidden = posts.length > 0;
+    await fillList($("#posts"), $("#more-posts"), `feed=${feed}`, more);
   } catch (e) {
     $("#post-form .error").textContent = e.message;
   }
+  $("#more-posts").disabled = false;
 }
+
+$("#more-posts").addEventListener("click", () => loadPosts(true));
 
 setupImagePicker($("#post-form"));
 onSubmit($("#post-form"), async (data) => {
   const post = await api("posts", data);
   $("#post-form").reset();
   $("#posts").prepend(postCard(post));
-  $("#no-posts").hidden = true;
+  updateEmptyTexts();
 });
 
 // ---------- Händelser ----------
@@ -544,7 +560,7 @@ let viewerTimer;
 async function loadStories() {
   const current = view;
   try {
-    const groups = await api("stories");
+    const groups = await api(`stories?feed=${address().explore ? "all" : "friends"}`);
     if (current !== view) return;
     storyGroups = groups;
     renderStories();
@@ -673,9 +689,7 @@ async function setFriendship(user, method) {
   }
   if (!me) return;
   loadRequests();
-  const username = profileInAddress();
-  if (username) loadProfile(username);
-  else loadPosts();
+  refresh();
 }
 
 function renderRequests(users) {
@@ -705,15 +719,50 @@ async function loadRequests() {
 
 // ---------- Profil ----------
 
+// Flikarna under profilen: egna inlägg eller gillade
+function renderProfileTabs(data, likes) {
+  $("#profile-tab-posts").href = profileUrl(data);
+  $("#profile-tab-likes").href = `${profileUrl(data)}/gillade`;
+  $("#profile-tab-posts").classList.toggle("active", !likes);
+  $("#profile-tab-likes").classList.toggle("active", likes);
+  $("#profile-tabs").hidden = !data.can_see_likes;
+  $("#show-likes-row").hidden = !(data.is_me && likes);
+  $("#show-likes").checked = data.show_likes;
+  $("#likes-saved").textContent = "";
+  $("#no-profile-posts").textContent = likes ? "Inga gillade inlägg än." : "Inga inlägg än.";
+}
+
+async function loadProfilePosts(username, more = false) {
+  $("#more-profile-posts").disabled = true;
+  try {
+    await fillList($("#profile-posts"), $("#more-profile-posts"), `author=${username}`, more);
+  } finally {
+    $("#more-profile-posts").disabled = false;
+  }
+}
+
 async function loadProfile(username) {
   const current = view;
-  if (profile?.username !== username) $("#profile").hidden = true;
+  if (profile?.username !== username) {
+    $("#profile").hidden = true;
+    $("#profile-posts").replaceChildren();
+  }
   try {
-    const [data, posts] = await Promise.all([api(`users/${username}`), api(`posts?author=${username}`)]);
+    const data = await api(`users/${username}`);
     if (current !== view) return;
     renderProfile(data);
-    $("#profile-posts").replaceChildren(...posts.map(postCard));
-    $("#no-profile-posts").hidden = posts.length > 0;
+    const likes = address().likes && data.can_see_likes;
+    renderProfileTabs(data, likes);
+    if (likes) {
+      const posts = await api(`users/${username}/likes`);
+      if (current !== view) return;
+      $("#profile-posts").replaceChildren(...posts.map(postCard));
+      $("#more-profile-posts").hidden = true;
+      updateEmptyTexts();
+    } else {
+      await loadProfilePosts(username);
+      if (current !== view) return;
+    }
     $("#profile").hidden = false;
   } catch (e) {
     if (current !== view) return;
@@ -755,6 +804,27 @@ $("#edit-profile").addEventListener("click", () => {
     return label;
   }));
   $("#profile-dialog").showModal();
+});
+
+$("#more-profile-posts").addEventListener("click", async () => {
+  try {
+    await loadProfilePosts(profile.username, true);
+  } catch (e) {
+    alert(e.message);
+  }
+});
+
+$("#show-likes").addEventListener("change", async (event) => {
+  const box = event.target;
+  $("#likes-saved").textContent = "";
+  try {
+    await api("settings/likes", { show: box.checked }, "PUT");
+    profile.show_likes = box.checked;
+    $("#likes-saved").textContent = "Sparat ✓";
+  } catch (e) {
+    box.checked = !box.checked;
+    alert(e.message);
+  }
 });
 
 onSubmit($("#profile-form"), async (data) => {
@@ -839,25 +909,45 @@ document.addEventListener("keydown", (event) => {
 
 // ---------- Sidbyten och in-/utloggning ----------
 
-const profileInAddress = () => location.hash.match(/^#\/u\/([a-z0-9_.]+)$/)?.[1];
+// Adressen bestämmer vad som visas:
+// #/ vänners flöde, #/upptack allas, #/u/namn en profil, #/u/namn/gillade gillade
+function address() {
+  const match = location.hash.match(/^#\/u\/([a-z0-9_.]+)(\/gillade)?$/);
+  return { username: match?.[1], likes: Boolean(match?.[2]), explore: location.hash === "#/upptack" };
+}
 
-// Adressen bestämmer vad som visas: #/u/namn är en profil, allt annat startsidan
+// Hämtar om det som visas, utan att stänga rutor och flikar
+function refresh() {
+  const { username } = address();
+  if (username) {
+    loadProfile(username);
+  } else {
+    loadStories();
+    loadPosts();
+  }
+}
+
 function route() {
   if (!me) return;
   view += 1;
   closeDrawer();
   closeDialogs();
-  const username = profileInAddress();
+  const { username, explore } = address();
   loadRequests();
   $("#home").hidden = Boolean(username);
   $("#profile-error").hidden = true;
-  if (username) {
-    loadProfile(username);
-  } else {
+  if (!username) {
     $("#profile").hidden = true;
-    loadStories();
-    loadPosts();
+    $("#tab-friends").classList.toggle("active", !explore);
+    $("#tab-explore").classList.toggle("active", explore);
+    $("#no-posts").textContent = explore
+      ? "Inga inlägg än. Skriv det första!"
+      : "Här visas inlägg från dig och dina vänner. Hitta folk under Upptäck.";
+    $("#no-posts").hidden = true;
+    $("#more-posts").hidden = true;
+    $("#posts").replaceChildren();
   }
+  refresh();
   window.scrollTo(0, 0);
 }
 
@@ -889,6 +979,8 @@ function showAuth() {
   document.querySelectorAll("#app form").forEach((form) => form.reset());
   for (const id of ["#stories", "#posts", "#profile-posts", "#friend-list"]) $(id).replaceChildren();
   $("#no-posts").hidden = true;
+  $("#more-posts").hidden = true;
+  $("#more-profile-posts").hidden = true;
   $("#profile").hidden = true;
   $("#app").hidden = true;
   $("#auth").hidden = false;

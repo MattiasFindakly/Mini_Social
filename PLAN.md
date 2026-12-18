@@ -28,6 +28,8 @@
 **Vänner och flöde**
 - Vänförfrågan som måste accepteras.
 - Flödet visar vänners och egna inlägg, nyast först. Fliken "Upptäck" visar alla.
+  Händelserna högst upp följer fliken.
+- Flödet räknas ut med datastrukturer i minnet (vänner och inläggs-id per person).
 - Vänförslag: gemensamma vänner först, sedan gemensamma intressen.
 
 **Profil**
@@ -63,7 +65,7 @@ Varje steg får både funktion och webbsida, så att det går att testa i webbl�
 - [x] 4. Reaktioner, kommentarer och svar
 - [x] 5. Ändra, ta bort och bygg vidare
 - [x] 6. Vänner: förfrågningar, ta bort vän, och valet "Vänner" för bygg vidare
-- [ ] 7. Flöde, Upptäck och Gillade
+- [x] 7. Flöde, Upptäck och Gillade
 - [ ] 8. Vänförslag
 - [ ] 9. Bottar: 20 karaktärer med ritade bilder
 - [ ] 10. Bottarna lever i bakgrunden: tempo-reglage och drama

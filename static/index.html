@@ -86,8 +86,14 @@
             </div>
           </form>
 
+          <nav class="tabs feed-tabs">
+            <a id="tab-friends" class="tab" href="#/">👥 Vänner</a>
+            <a id="tab-explore" class="tab" href="#/upptack">🧭 Upptäck</a>
+          </nav>
+
           <div id="posts"></div>
-          <p id="no-posts" class="muted empty" hidden>Inga inlägg än. Skriv det första!</p>
+          <p id="no-posts" class="muted empty" hidden></p>
+          <button type="button" id="more-posts" class="button secondary more" hidden>Visa fler</button>
         </div>
 
         <!-- En profil -->
@@ -110,8 +116,17 @@
             <div id="friend-list" class="friend-list"></div>
             <p id="no-friends" class="muted">Inga vänner än.</p>
           </section>
+          <nav id="profile-tabs" class="tabs feed-tabs">
+            <a id="profile-tab-posts" class="tab">Inlägg</a>
+            <a id="profile-tab-likes" class="tab">❤️ Gillade</a>
+          </nav>
+          <div id="show-likes-row" class="likes-row" hidden>
+            <label class="inline"><input type="checkbox" id="show-likes"> Andra får se vad jag gillat</label>
+            <span id="likes-saved" class="saved"></span>
+          </div>
           <div id="profile-posts"></div>
-          <p id="no-profile-posts" class="muted empty" hidden>Inga inlägg än.</p>
+          <p id="no-profile-posts" class="muted empty" hidden></p>
+          <button type="button" id="more-profile-posts" class="button secondary more" hidden>Visa fler</button>
         </div>
         <p id="profile-error" class="muted empty" hidden></p>
       </main>
