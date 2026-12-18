@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="sv">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Vimmel</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='15' fill='%237c4dff'/><path d='M9 10l7 13 7-13' fill='none' stroke='white' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'/></svg>">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <!-- Utloggad -->
+  <main id="auth" class="auth" hidden>
+    <section>
+      <h1 class="logo big">Vimmel</h1>
+      <p class="slogan">Här händer det saker hela tiden.</p>
+    </section>
+
+    <section class="card">
+      <div class="tabs">
+        <button type="button" id="tab-login" class="tab active">Logga in</button>
+        <button type="button" id="tab-register" class="tab">Skapa konto</button>
+      </div>
+
+      <form id="login-form">
+        <label>Användarnamn
+          <input name="username" autocomplete="username" required>
+        </label>
+        <label>Lösenord
+          <input name="password" type="password" autocomplete="current-password" required>
+        </label>
+        <p class="error" role="alert"></p>
+        <button class="button">Logga in</button>
+      </form>
+
+      <form id="register-form" hidden>
+        <label>Namn
+          <input name="name" autocomplete="name" maxlength="40" required>
+        </label>
+        <label>Användarnamn
+          <input name="username" autocomplete="username" maxlength="20" required>
+        </label>
+        <label>Lösenord (minst 6 tecken)
+          <input name="password" type="password" autocomplete="new-password" minlength="6" maxlength="200" required>
+        </label>
+        <p class="error" role="alert"></p>
+        <button class="button">Skapa konto</button>
+      </form>
+    </section>
+  </main>
+
+  <!-- Inloggad -->
+  <div id="app" hidden>
+    <header class="topbar">
+      <span class="logo">Vimmel</span>
+      <div class="me">
+        <span class="avatar" id="me-avatar"></span>
+        <span id="me-name"></span>
+        <button type="button" id="logout" class="button secondary">Logga ut</button>
+      </div>
+    </header>
+
+    <div class="layout">
+      <nav class="menu">
+        <span class="active">🏠 Hem</span>
+        <span title="Kommer snart">🧭 Upptäck</span>
+        <span title="Kommer snart">👤 Profil</span>
+        <span title="Kommer snart">👥 Vänner</span>
+        <span title="Kommer snart">💬 Meddelanden</span>
+        <span title="Kommer snart">❤️ Gillade</span>
+      </nav>
+
+      <main>
+        <article class="card">
+          <h2 id="welcome"></h2>
+          <p>Här kommer flödet. Nästa steg är att kunna skriva inlägg.</p>
+        </article>
+      </main>
+
+      <aside class="card side">
+        <h3>Vänförslag</h3>
+        <p class="muted">Dyker upp när det finns fler att lära känna.</p>
+      </aside>
+    </div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

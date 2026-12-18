@@ -47,7 +47,7 @@
 
 Varje steg får både funktion och webbsida, så att det går att testa i webbläsaren.
 
-- [ ] 1. Grund och konton: design, registrera, logga in och ut (hashade lösenord)
+- [x] 1. Grund och konton: design, registrera, logga in och ut (hashade lösenord)
 - [ ] 2. Inlägg: skriva med text och bild, och visa
 - [ ] 3. Reaktioner, kommentarer och svar
 - [ ] 4. Ändra, ta bort och bygg vidare
