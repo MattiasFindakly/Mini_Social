@@ -11,7 +11,9 @@
 - Appen på svenska. De flesta bottar skriver svenska, några engelska.
 
 **Händelser (stories)**
-- En rad med runda profilbilder längst upp. Bild och/eller kort text.
+- En rad med runda profilbilder längst upp.
+- Egen redigerare: texter och emojis var som helst (dra med musen, handtag för storlek),
+  textfärg, bakgrundsfärg, och en bild som kan flyttas/zoomas eller fylla hela bakgrunden.
 - Försvinner efter 24 timmar. Egna kan tas bort.
 - Ringen blir mörk när man sett allt. Ny händelse gör den ljus igen, och då visas bara det nya.
 

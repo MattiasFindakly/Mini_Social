@@ -453,6 +453,41 @@ dialog {
 dialog::backdrop { background: rgb(20 10 40 / 70%); }
 dialog h3, dialog p { margin-bottom: 0; }
 
+/* Bygg en händelse */
+#story-dialog { width: min(760px, 96vw); max-height: 96vh; padding: 20px; }
+#story-form { flex-direction: row; align-items: flex-start; gap: 20px; }
+#story-canvas {
+  height: min(640px, calc(96vh - 40px));
+  aspect-ratio: 9 / 16;
+  flex-shrink: 0;
+  border-radius: 12px;
+  box-shadow: 0 0 0 1px var(--kant);
+  touch-action: none;
+  user-select: none;
+}
+.story-tools {
+  flex: 1;
+  min-width: 0;
+  height: min(640px, calc(96vh - 40px));
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.story-scroll { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; padding: 2px; }
+.story-scroll > * { flex-shrink: 0; }
+.story-tools h3, .story-tools p { margin: 0; }
+.tool-row { display: flex; gap: 8px; }
+.story-tools .tool-label { margin-bottom: 6px; font-size: 14px; font-weight: 600; }
+.emoji-grid { display: grid; grid-template-columns: repeat(8, 1fr); gap: 2px; }
+.emoji-grid button { padding: 3px 0; background: none; border: 0; border-radius: 8px; font-size: 22px; cursor: pointer; }
+.emoji-grid button:hover { background: var(--lila-ljus); }
+.selected-tools { display: flex; flex-direction: column; gap: 10px; padding: 12px; background: var(--bakgrund); border-radius: 12px; }
+.selected-tools .link { align-self: flex-start; }
+.swatches { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.swatch { width: 26px; height: 26px; padding: 0; border: 2px solid var(--kant); border-radius: 50%; cursor: pointer; }
+.swatch.active { border-color: var(--text); box-shadow: inset 0 0 0 2px white; }
+.swatches input[type="color"] { width: 34px; height: 28px; padding: 0; border: 0; background: none; cursor: pointer; }
+
 /* Visa en händelse */
 #viewer {
   width: min(400px, 92vw);

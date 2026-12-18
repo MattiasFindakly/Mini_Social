@@ -169,22 +169,38 @@
 
     <dialog id="story-dialog">
       <form id="story-form">
-        <h3>Ny händelse</h3>
-        <textarea name="text" rows="3" maxlength="200" placeholder="Skriv något, välj en bild eller båda" aria-label="Text"></textarea>
-        <div class="preview" hidden>
-          <img alt="Förhandsvisning">
-          <button type="button" class="remove-image" aria-label="Ta bort bilden">✕</button>
-        </div>
-        <input type="file" name="image" accept="image/jpeg,image/png,image/gif,image/webp" hidden>
-        <p class="error" role="alert"></p>
-        <div class="actions">
-          <button type="button" class="button secondary pick-image">📷 Bild</button>
-          <span>
+        <canvas id="story-canvas" width="720" height="1280" tabindex="0" aria-label="Händelsen du bygger"></canvas>
+        <div class="story-tools">
+          <div class="story-scroll">
+          <h3>Ny händelse</h3>
+          <div class="tool-row">
+            <button type="button" id="story-add-text" class="button secondary" autofocus>Aa Text</button>
+            <button type="button" id="story-add-image" class="button secondary">📷 Bild</button>
+            <input type="file" id="story-file" accept="image/jpeg,image/png,image/gif,image/webp" hidden>
+          </div>
+          <div id="story-emojis" class="emoji-grid"></div>
+          <div id="story-selected" class="selected-tools" hidden>
+            <textarea id="story-text" rows="2" maxlength="200" aria-label="Texten" placeholder="Skriv här"></textarea>
+            <div id="story-color-row">
+              <p class="tool-label">Textfärg</p>
+              <div id="story-text-colors" class="swatches"></div>
+            </div>
+            <label class="inline" id="story-fill-row"><input type="checkbox" id="story-fill"> Fyll hela bakgrunden</label>
+            <button type="button" id="story-remove" class="link">🗑 Ta bort</button>
+          </div>
+          <div>
+            <p class="tool-label">Bakgrundsfärg</p>
+            <div id="story-backgrounds" class="swatches"></div>
+          </div>
+          <p class="muted small">Dra för att flytta. Dra i den runda pricken för att ändra storlek.</p>
+          </div>
+          <p class="error" role="alert"></p>
+          <div class="actions">
             <button type="button" class="button secondary close">Avbryt</button>
             <button class="button">Lägg ut</button>
-          </span>
+          </div>
+          <p class="muted small">Syns i 24 timmar.</p>
         </div>
-        <p class="muted small">Syns i 24 timmar.</p>
       </form>
     </dialog>
 
@@ -287,5 +303,6 @@
   </template>
 
   <script src="/static/app.js"></script>
+  <script src="/static/story-editor.js"></script>
 </body>
 </html>

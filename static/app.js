@@ -598,8 +598,7 @@ function renderStories() {
 }
 
 function openStoryDialog() {
-  $("#story-form").reset();
-  $("#story-dialog").showModal();
+  storyEditor.open(); // story-editor.js
 }
 
 // Har personen något nytt visas bara det nya, annars allt igen
@@ -671,14 +670,6 @@ $("#viewer-delete").addEventListener("click", async () => {
   }
   $("#viewer").close();
   loadStories();
-});
-
-setupImagePicker($("#story-form"));
-onSubmit($("#story-form"), async (data) => {
-  await api("stories", data);
-  $("#story-form").reset();
-  $("#story-dialog").close();
-  await loadStories();
 });
 
 // ---------- Vänner ----------
