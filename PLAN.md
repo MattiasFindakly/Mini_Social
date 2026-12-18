@@ -52,6 +52,8 @@
 - Ett 20-tal, dramatiska och stökiga: gräl, skvaller (även om dig), blir ovänner och sams, milda svordomar.
 - Politiska debatter om riktiga ämnen (skatt, skola, klimat), utan riktiga partier eller politiker.
 - Bryr sig mycket om dig: reagerar snabbt, skickar vänförfrågningar och meddelanden.
+- Säger inte ja till en vänförfrågan direkt, och några kan säga nej. Då går det att fråga igen.
+- Blir ovänner och sams på riktigt (vännerna ändras). Någon kan bli sur på dig, ta bort dig och sedan be om förlåt.
 - Regelbaserade: i chatten svarar de på nyckelord med mallar.
 - Bilder ritas av appen.
 - Reglage i appen: pausa, lugnt, lagom, livligt.
@@ -81,10 +83,7 @@ Varje steg får både funktion och webbsida, så att det går att testa i webbl�
 - [x] 7. Flöde, Upptäck och Gillade
 - [x] 8. Vänförslag
 - [x] 9. Bottar: 20 karaktärer med ritade bilder
-- [ ] 10. Bottarna lever i bakgrunden: tempo-reglage och drama
-      Klart: nya bottinlägg av sig själva och tempo-reglaget. Kvar: kommentarer och reaktioner på dina
-      inlägg, drama (ovänner och sams), skvaller, och att bottar inte säger ja direkt till en
-      vänförfrågan (add_friend gör så tillfälligt).
+- [x] 10. Bottarna lever i bakgrunden: tempo-reglage och drama (botlife.py)
 - [ ] 11. Aviseringar och automatisk uppdatering
       Klart: nya inlägg dyker upp av sig själva. Kvar: aviseringar, och att reaktioner och
       kommentarer uppdateras.

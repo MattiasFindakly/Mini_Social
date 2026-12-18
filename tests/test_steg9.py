@@ -2,6 +2,7 @@
 import os
 import sqlite3
 import subprocess
+import sys
 from datetime import datetime, timedelta, timezone
 
 from playwright.sync_api import expect, sync_playwright
@@ -10,7 +11,7 @@ from common import PROJECT, SHOTS, URL, check, vimmel
 
 
 def run(db_file, uploads, code, bots="1"):
-    subprocess.run([str(PROJECT / "venv/Scripts/python.exe"), "-c", code], check=True, cwd=PROJECT,
+    subprocess.run([sys.executable, "-c", code], check=True, cwd=PROJECT,
                    env={**os.environ, "VIMMEL_DB": str(db_file), "VIMMEL_UPLOADS": str(uploads),
                         "VIMMEL_BOTS": bots, "PYTHONDONTWRITEBYTECODE": "1"})
 
@@ -145,8 +146,8 @@ with vimmel(seed=existing, bots=True) as (db_file, uploads), sync_playwright() a
     expect(anna.locator("#profile-name")).to_have_text("Harriet Tvivel")
     add = anna.locator("#profile-friendship").get_by_role("button", name="➕ Lägg till vän")
     add.click()
-    expect(anna.locator("#profile-friendship")).to_contain_text("✓ Vänner")
-    check(True, "en bot säger ja direkt")
+    expect(anna.locator("#profile-friendship")).to_contain_text("Vänförfrågan skickad")
+    check(True, "en bot svarar inte direkt på en vänförfrågan (se test_steg10)")
     expect(anna.locator("#profile-avatar img")).to_have_js_property("naturalWidth", 100)
     anna.screenshot(path=SHOTS / "30-profil-bot.png")
 

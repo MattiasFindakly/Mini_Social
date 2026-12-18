@@ -15,7 +15,8 @@ PROJECT = Path(__file__).resolve().parent.parent
 WORK = Path(tempfile.gettempdir()) / "vimmel-test"  # tillfälliga databaser och skärmbilder
 SHOTS = WORK / "shots"
 SHOTS.mkdir(parents=True, exist_ok=True)
-URL = "http://127.0.0.1:8765"
+PORT = os.environ.get("VIMMEL_TEST_PORT", "8765")
+URL = f"http://127.0.0.1:{PORT}"
 sys.stdout.reconfigure(encoding="utf-8")
 made = []  # tillfälliga mappar som städas bort efteråt
 
@@ -62,17 +63,17 @@ def check(ok, what):
 
 
 @contextmanager
-def vimmel(seed=None, bots=False, live="0"):
+def vimmel(seed=None, bots=False, live="0", drama="0"):
     tmp = temp_folder()
     db_file, uploads = tmp / "test.db", tmp / "uploads"
     if seed:
         seed(db_file, uploads)
     log = open(tmp / "server.log", "w", encoding="utf-8")
     server = subprocess.Popen(
-        [str(PROJECT / "venv/Scripts/python.exe"), "-m", "uvicorn", "main:app", "--port", "8765"],
+        [sys.executable, "-m", "uvicorn", "main:app", "--port", PORT],
         cwd=PROJECT, stdout=log, stderr=log,
         env={**os.environ, "VIMMEL_DB": str(db_file), "VIMMEL_UPLOADS": str(uploads),
-             "VIMMEL_BOTS": "1" if bots else "0", "VIMMEL_LIVE": live},
+             "VIMMEL_BOTS": "1" if bots else "0", "VIMMEL_LIVE": live, "VIMMEL_DRAMA": drama},
     )
     try:
         for _ in range(100):

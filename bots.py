@@ -565,24 +565,6 @@ def writers(conn):
             if row["name"] in keys]
 
 
-def new_post(conn, circle, viewer_name):
-    """Ett färskt inlägg, oftast från en bot som är vän med den som tittar.
-    Ger (bot-id, inläggs-id), eller None."""
-    if not ENABLED:
-        return None
-    latest = conn.execute("SELECT user_id FROM posts ORDER BY id DESC LIMIT 1").fetchone()
-    candidates = [w for w in writers(conn) if not (latest and w[0] == latest["user_id"])]
-    friends = [w for w in candidates if w[0] in circle]
-    if friends and random.random() < 0.6:
-        candidates = friends
-    if not candidates:
-        return None
-    bot_id, key = random.choices(candidates, [3 if key in LOUD else 1 for _, key in candidates])[0]
-    recent = {row["text"] for row in conn.execute("SELECT text FROM posts ORDER BY id DESC LIMIT 100")}
-    text = compose(key, viewer_name, recent)
-    return (bot_id, insert(conn, "posts", user_id=bot_id, text=text)) if text else None
-
-
 def older_posts(conn, uploads, authors, before, count, viewer_name):
     """Fyller på längst ner i flödet med inlägg äldre än before, så att det aldrig tar slut.
     authors = vilka som får skriva (None = alla bottar). Ger [(bot-id, inläggs-id)]."""

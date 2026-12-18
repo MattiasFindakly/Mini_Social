@@ -2,6 +2,7 @@
 import os
 import sqlite3
 import subprocess
+import sys
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
@@ -30,7 +31,7 @@ for key, lines in bots.LINES.items():
             text = line.format(**{k: v[i % len(v)] for k, v in words.items()}, du='Bo')
             assert 0 < len(text) <= 5000 and '{' not in text, text
 """
-    subprocess.run([str(PROJECT / "venv/Scripts/python.exe"), "-c", code], check=True, cwd=PROJECT,
+    subprocess.run([sys.executable, "-c", code], check=True, cwd=PROJECT,
                    env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
     check(True, "alla 20 bottar har mallar och alla går att fylla i")
 

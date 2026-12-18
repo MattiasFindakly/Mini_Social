@@ -13,13 +13,14 @@ from playwright.sync_api import expect, sync_playwright
 
 from common import PROJECT, SHOTS, temp_folder
 
-URL = "http://127.0.0.1:8765"
+PORT = os.environ.get("VIMMEL_TEST_PORT", "8765")
+URL = f"http://127.0.0.1:{PORT}"
 
 tmp = temp_folder()
 db_file = tmp / "test.db"
 log = open(tmp / "server.log", "w", encoding="utf-8")
 server = subprocess.Popen(
-    [str(PROJECT / "venv/Scripts/python.exe"), "-m", "uvicorn", "main:app", "--port", "8765"],
+    [sys.executable, "-m", "uvicorn", "main:app", "--port", PORT],
     cwd=PROJECT, env={**os.environ, "VIMMEL_BOTS": "0", "VIMMEL_DB": str(db_file)}, stdout=log, stderr=log,
 )
 

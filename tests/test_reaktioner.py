@@ -2,6 +2,7 @@
 import json
 import os
 import subprocess
+import sys
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -30,7 +31,7 @@ with m.db() as c:
                  (4, 2, '❤️'), (4, 4, '😂'), (4, 3, '🔥'), (4, 6, '❤️')]
     c.executemany('INSERT INTO post_reactions (post_id,user_id,emoji) VALUES (?,?,?)', reactions)
 """
-    subprocess.run([str(PROJECT / "venv/Scripts/python.exe"), "-c", code], check=True, cwd=PROJECT,
+    subprocess.run([sys.executable, "-c", code], check=True, cwd=PROJECT,
                    input=json.dumps(NAMES), text=True,
                    env={**os.environ, "VIMMEL_DB": str(db_file), "VIMMEL_UPLOADS": str(uploads),
                         "VIMMEL_BOTS": "0", "PYTHONDONTWRITEBYTECODE": "1"})

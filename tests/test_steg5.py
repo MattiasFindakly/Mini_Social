@@ -1,6 +1,7 @@
 """Klickar igenom steg 5: ändra, ta bort och bygg vidare."""
 import os
 import subprocess
+import sys
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -15,7 +16,7 @@ def databas_fran_steg4(db_file, uploads):
             " ('gammal','Gammal Vän', m.hasher.hash('hemligt123')))\n"
             "    c.execute('INSERT INTO posts (user_id,text) VALUES (1,?)', ('Inlägg från förr',))\n"
             "    c.execute('INSERT INTO comments (post_id,user_id,text) VALUES (1,1,?)', ('Gammal kommentar',))\n")
-    subprocess.run([str(PROJECT / "venv/Scripts/python.exe"), "-c", code], check=True,
+    subprocess.run([sys.executable, "-c", code], check=True,
                    cwd=old_version("6ff9048"),
                    env={**os.environ, "VIMMEL_DB": str(db_file), "VIMMEL_UPLOADS": str(uploads)})
 

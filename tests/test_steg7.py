@@ -3,6 +3,7 @@ import json
 import os
 import sqlite3
 import subprocess
+import sys
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
@@ -24,7 +25,7 @@ with m.db() as c:
     for user, text in [(1,'A1'), (2,'B1'), (3,'C1')] + [(2, f'B extra {i}') for i in range(24)]:
         c.execute('INSERT INTO posts (user_id,text) VALUES (?,?)', (user, text))
 """
-    subprocess.run([str(PROJECT / "venv/Scripts/python.exe"), "-c", code], check=True, cwd=PROJECT,
+    subprocess.run([sys.executable, "-c", code], check=True, cwd=PROJECT,
                    env={**os.environ, "VIMMEL_DB": str(db_file), "VIMMEL_UPLOADS": str(uploads),
                         "PYTHONDONTWRITEBYTECODE": "1"})
 

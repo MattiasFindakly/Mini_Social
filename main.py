@@ -18,6 +18,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+import botlife
 import bots
 
 BASE = Path(__file__).parent
@@ -133,6 +134,13 @@ def init_db():
             CREATE TABLE IF NOT EXISTS settings (
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL
+            );
+            -- Det bottarna ska göra om en stund (se botlife.py)
+            CREATE TABLE IF NOT EXISTS bot_plans (
+                id INTEGER PRIMARY KEY,
+                wait REAL NOT NULL,
+                kind TEXT NOT NULL,
+                data TEXT NOT NULL
             );
             CREATE TABLE IF NOT EXISTS friendships (
                 from_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -268,6 +276,7 @@ TEMPOS = {"paus": 0, "lugnt": 120, "lagom": 40, "livligt": 12}  # sekunder mella
 LIVE_SCALE = float(os.environ.get("VIMMEL_LIVE", "1"))  # för tester: 0 = inget nytt, 0.1 = tio gånger fortare
 tick_lock = threading.Lock()
 last_bot_post = 0.0
+last_bot_tick = None
 
 
 def get_tempo(conn):
@@ -275,16 +284,32 @@ def get_tempo(conn):
     return row["value"] if row else "lagom"
 
 
+def run_bot_plans():
+    """Gör det bottarna har planerat och som är dags: reaktioner, svar, vänskaper."""
+    global last_bot_tick
+    with tick_lock:
+        now = time.monotonic()
+        passed = now - (last_bot_tick or now)
+        last_bot_tick = now
+        with db() as conn:
+            seconds = TEMPOS[get_tempo(conn)] * LIVE_SCALE
+            # På lagom går bottarnas klocka som vanligt, på livligt fortare, på paus står den still
+            pairs = botlife.run_plans(conn, passed * TEMPOS["lagom"] / seconds) if seconds else []
+        for pair in pairs:
+            memory.sync_friends(*pair)
+
+
 def bot_tick(viewer):
-    """Sidan frågar efter nytt var femte sekund, och då får bottarna en chans att skriva.
+    """Sidan frågar efter nytt var femte sekund, och då får bottarna en chans att göra något.
     Har ingen Vimmel öppet händer alltså ingenting."""
     global last_bot_post
+    run_bot_plans()
     with tick_lock:
         with db() as conn:
             seconds = TEMPOS[get_tempo(conn)] * LIVE_SCALE
             if not seconds or time.monotonic() - last_bot_post < seconds:
                 return
-            new = bots.new_post(conn, memory.circle(viewer["id"]), viewer["name"])
+            new = botlife.new_post(conn, memory.circle(viewer["id"]), viewer)
         if new:
             last_bot_post = time.monotonic()
             memory.add_post(*new)
@@ -545,15 +570,14 @@ def add_friend(username: str, user=Depends(current_user)):
         if other["id"] == user["id"]:
             raise HTTPException(400, "Du kan inte bli vän med dig själv")
         # Ignoreras om det redan finns en rad för paret (skriver först = inga krockar)
-        conn.execute("INSERT OR IGNORE INTO friendships (from_id, to_id) VALUES (?, ?)",
-                     (user["id"], other["id"]))
+        asked = conn.execute("INSERT OR IGNORE INTO friendships (from_id, to_id) VALUES (?, ?)",
+                             (user["id"], other["id"])).rowcount
         # Hade den andra redan frågat så är det här ett ja
         conn.execute("UPDATE friendships SET accepted = 1 WHERE from_id = ? AND to_id = ?",
                      (other["id"], user["id"]))
-        if other["is_bot"]:  # bottar säger ja direkt (tills de får eget liv i nästa steg)
-            conn.execute("UPDATE friendships SET accepted = 1 WHERE from_id = ? AND to_id = ?",
-                         (user["id"], other["id"]))
         status = friend_status(conn, user["id"], other["id"])
+        if other["is_bot"] and asked and status == "sent":
+            botlife.on_request(conn, other["id"], user["id"])
     memory.sync_friends(user["id"], other["id"])
     return {"friend_status": status}
 
@@ -563,6 +587,8 @@ def remove_friend(username: str, user=Depends(current_user)):
     """Tar bort en vän, nekar en förfrågan eller ångrar din egen."""
     with db() as conn:
         other = user_by_name(conn, username)
+        if other["is_bot"] and friend_status(conn, user["id"], other["id"]) == "friends":
+            botlife.on_removed(conn, other["id"], user["id"])
         conn.execute(
             "DELETE FROM friendships WHERE (from_id = ? AND to_id = ?) OR (from_id = ? AND to_id = ?)",
             (user["id"], other["id"], other["id"], user["id"]),
@@ -826,6 +852,7 @@ def read_tempo(user=Depends(current_user)):
 def set_tempo(data: Tempo, user=Depends(current_user)):
     if data.tempo not in TEMPOS:
         raise HTTPException(400, "Okänt tempo")
+    run_bot_plans()  # tiden som gått räknas med det gamla tempot
     with db() as conn:
         conn.execute("INSERT INTO settings (key, value) VALUES ('tempo', ?) "
                      "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (data.tempo,))
@@ -846,6 +873,7 @@ def create_post(
             "INSERT INTO posts (user_id, text, image, extend) VALUES (?, ?, ?, ?)",
             (user["id"], text, filename, extend),
         ).lastrowid
+        botlife.on_post(conn, post_id, memory.circle(user["id"]))
         row = conn.execute(POSTS_SQL + "WHERE posts.id = ?", (post_id,)).fetchone()
         result = posts_to_dicts(conn, [row], user["id"])[0]
     memory.add_post(user["id"], post_id)
@@ -1014,6 +1042,7 @@ def create_comment(
             "INSERT INTO comments (post_id, parent_id, user_id, text, image) VALUES (?, ?, ?, ?, ?)",
             (post_id, parent_id, user["id"], text, filename),
         ).lastrowid
+        botlife.on_comment(conn, comment_id, memory.circle(user["id"]))
         row = conn.execute(COMMENTS_SQL + "WHERE comments.id = ?", (comment_id,)).fetchone()
         return comments_to_dicts(conn, [row], user["id"])[0]
 
@@ -1146,6 +1175,7 @@ def profile_to_dict(conn, row, viewer):
 
 @app.get("/api/users/{username}")
 def get_profile(username: str, user=Depends(current_user)):
+    run_bot_plans()  # har boten hunnit svara på vänförfrågan?
     with db() as conn:
         return profile_to_dict(conn, user_by_name(conn, username), user)
 

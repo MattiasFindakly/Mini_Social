@@ -1,6 +1,7 @@
 """Äldre inlägg hämtas av sig själva när man scrollar, utan knapp."""
 import os
 import subprocess
+import sys
 import time
 
 from playwright.sync_api import expect, sync_playwright
@@ -21,7 +22,7 @@ with m.db() as c:
     for i in range(1, 6):
         c.execute('INSERT INTO posts (user_id,text) VALUES (3,?)', (f'Cia {i}',))
 """
-    subprocess.run([str(PROJECT / "venv/Scripts/python.exe"), "-c", code], check=True, cwd=PROJECT,
+    subprocess.run([sys.executable, "-c", code], check=True, cwd=PROJECT,
                    env={**os.environ, "VIMMEL_DB": str(db_file), "VIMMEL_UPLOADS": str(uploads),
                         "VIMMEL_BOTS": "0", "PYTHONDONTWRITEBYTECODE": "1"})
 

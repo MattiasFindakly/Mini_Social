@@ -2,6 +2,7 @@
 import os
 import sqlite3
 import subprocess
+import sys
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -16,7 +17,7 @@ def gammal_databas(db_file, uploads):
             "    c.execute('INSERT INTO users (username,name,password_hash) VALUES (?,?,?)',"
             " ('gammal','Gammal Vän', m.hasher.hash('hemligt123')))\n"
             "    c.execute('INSERT INTO posts (user_id,text) VALUES (1,?)', ('Inlägg från förr',))\n")
-    subprocess.run([str(PROJECT / "venv/Scripts/python.exe"), "-c", code], check=True,
+    subprocess.run([sys.executable, "-c", code], check=True,
                    cwd=old_version("3830b03"),
                    env={**os.environ, "VIMMEL_DB": str(db_file), "VIMMEL_UPLOADS": str(uploads)})
 

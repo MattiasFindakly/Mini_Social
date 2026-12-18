@@ -4,6 +4,7 @@ import os
 import random
 import sqlite3
 import subprocess
+import sys
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -26,7 +27,7 @@ with m.db() as c:
         c.execute('INSERT INTO users (username,name,password_hash,interests) VALUES (?,?,?,?)', (u, n, h, i))
     c.executemany('INSERT INTO friendships (from_id,to_id,accepted) VALUES (?,?,?)', friendships)
 """
-    subprocess.run([str(PROJECT / "venv/Scripts/python.exe"), "-c", code], check=True, cwd=PROJECT,
+    subprocess.run([sys.executable, "-c", code], check=True, cwd=PROJECT,
                    input=json.dumps([users, friendships]), text=True,
                    env={**os.environ, "VIMMEL_DB": str(db_file), "VIMMEL_UPLOADS": str(uploads),
                         "PYTHONDONTWRITEBYTECODE": "1"})
