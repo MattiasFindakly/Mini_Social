@@ -591,7 +591,31 @@ def reaction_summaries(conn, kind, ids, viewer_id):
         summary["counts"][row["emoji"]] = summary["counts"].get(row["emoji"], 0) + 1
         if row["user_id"] == viewer_id:
             summary["mine"] = row["emoji"]
+    if kind == "post":
+        add_reactors(conn, summaries, viewer_id)
     return summaries
+
+
+def add_reactors(conn, summaries, viewer_id):
+    """Vilka som reagerat: vänner på alla inlägg, och alla på dina egna. Senaste först."""
+    friends = memory.circle(viewer_id) - {viewer_id}
+    for summary in summaries.values():
+        summary["friends"] = []
+        summary["who"] = []
+    marks = ",".join("?" * len(summaries))
+    rows = conn.execute(
+        "SELECT users.*, r.post_id, r.emoji, posts.user_id AS owner FROM post_reactions r "
+        "JOIN users ON users.id = r.user_id JOIN posts ON posts.id = r.post_id "
+        f"WHERE r.post_id IN ({marks}) ORDER BY r.rowid DESC",
+        list(summaries),
+    )
+    for row in rows:
+        reactor = {**public_user(row), "emoji": row["emoji"]}
+        summary = summaries[row["post_id"]]
+        if row["id"] in friends:
+            summary["friends"].append(reactor)
+        if row["owner"] == viewer_id:
+            summary["who"].append(reactor)
 
 
 class Reaction(BaseModel):

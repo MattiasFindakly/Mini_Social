@@ -192,6 +192,24 @@ function reactionBar(url, reactions, compact) {
   const bar = el("div", "reactions");
   let open = false;
 
+  // Bara egna inlägg har reactions.who: håll musen över en emoji för att se vilka
+  const popup = el("div", "who");
+  popup.hidden = true;
+  let hideTimer;
+  function showWho(emoji) {
+    clearTimeout(hideTimer);
+    const people = reactions.who;
+    popup.hidden = !people?.length;
+    if (popup.hidden) return;
+    // De som valt just den här emojin först
+    const sorted = [...people].sort((a, b) => (b.emoji === emoji) - (a.emoji === emoji));
+    popup.replaceChildren(el("div", "muted small", `${people.length} har reagerat`), ...sorted.map(reactorRow));
+  }
+  // Liten fördröjning så att man hinner flytta musen in i listan
+  const hideWho = () => (hideTimer = setTimeout(() => (popup.hidden = true), 250));
+  popup.addEventListener("mouseenter", () => clearTimeout(hideTimer));
+  popup.addEventListener("mouseleave", hideWho);
+
   function draw() {
     const shown = compact && !open ? REACTIONS.filter((e) => reactions.counts[e]) : REACTIONS;
     const buttons = shown.map((emoji) => {
@@ -199,6 +217,12 @@ function reactionBar(url, reactions, compact) {
       const chip = button("reaction", count ? `${emoji} ${count}` : emoji, () => choose(emoji));
       chip.setAttribute("aria-pressed", reactions.mine === emoji);
       chip.classList.toggle("mine", reactions.mine === emoji);
+      if (count) {
+        chip.addEventListener("mouseenter", () => showWho(emoji));
+        chip.addEventListener("focus", () => showWho(emoji));
+        chip.addEventListener("mouseleave", hideWho);
+        chip.addEventListener("blur", hideWho);
+      }
       return chip;
     });
     if (compact) {
@@ -207,7 +231,7 @@ function reactionBar(url, reactions, compact) {
         draw();
       }));
     }
-    bar.replaceChildren(...buttons);
+    bar.replaceChildren(...buttons, popup);
   }
 
   // Samma emoji en gång till tar bort reaktionen
@@ -218,11 +242,44 @@ function reactionBar(url, reactions, compact) {
       return alert(e.message);
     }
     open = false;
+    const showing = !popup.hidden;
     draw();
+    if (showing) showWho(emoji); // uppdatera listan om den är framme
   }
 
   draw();
   return bar;
+}
+
+function reactorRow(user) {
+  const row = el("a", "reactor");
+  row.href = profileUrl(user);
+  row.append(avatar(user, "small"), el("span", "reactor-name", user.id === me.id ? "Du" : user.name),
+    el("span", "", user.emoji));
+  return row;
+}
+
+// "❤️ Dina vänner Pim, Majvor och 2 till gillar det här"
+function friendLine(friends) {
+  const emojis = [...new Set(friends.map((friend) => friend.emoji))];
+  const link = (friend) => {
+    const name = el("a", "", friend.name);
+    name.href = profileUrl(friend);
+    return name;
+  };
+  const [first, second, ...rest] = friends;
+  const who = [friends.length === 1 ? "Din vän " : "Dina vänner ", link(first)];
+  if (second) who.push(rest.length ? ", " : " och ", link(second));
+  if (rest.length) who.push(` och ${rest.length} till`);
+  const verb = emojis.join("") === "❤️" ? " gillar det här" : " har reagerat";
+
+  const faces = el("span", "faces");
+  faces.append(...friends.slice(0, 3).map((friend) => avatar(friend, "tiny")));
+  const text = el("span");
+  text.append(...who, verb);
+  const line = el("div", "friend-reactions");
+  line.append(faces, el("span", "", emojis.join("")), text);
+  return line;
 }
 
 function commentForm(post, parent, placeholder, onSent) {
@@ -526,6 +583,7 @@ function postCard(post) {
   if (post.can_extend) links.append(additionToggle(post, additions, actions));
   links.append(commentToggle(post, comments));
   actions.append(reactionBar(`posts/${post.id}/reaction`, post.reactions), links);
+  if (post.reactions.friends.length) card.append(friendLine(post.reactions.friends));
   card.append(actions, comments);
   return card;
 }

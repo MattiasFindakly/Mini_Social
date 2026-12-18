@@ -21,6 +21,8 @@
 - Egna bilder kan laddas upp i inlägg, kommentarer, tillägg, meddelanden, som profilbild och omslag.
 - Emoji-reaktioner (❤️ 😂 😮 😢 🔥) på inlägg och kommentarer, en per person. Emojis går även att skriva i text.
 - Kommentarer med svar.
+- På inlägg syns vilka av ens vänner som reagerat. På egna inlägg kan man hålla musen över
+  en emoji och se alla som reagerat.
 - Bygg vidare: andra lägger till text/bild i ett inlägg. Väljs per inlägg: ingen, vänner eller alla.
   Ägaren kan alltid lägga till själv och ta bort andras tillägg.
   Valet syns och ändras direkt på det egna inlägget.
