@@ -12,7 +12,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-AT_ONCE = 4
+AT_ONCE = int(os.environ.get("VIMMEL_TEST_AT_ONCE", "2"))  # fler går fortare men kräver mer minne
 FIRST_PORT = int(os.environ.get("VIMMEL_TEST_PORT", "8765"))
 SLOW = ["test_steg11", "test_steg10", "test_live", "test_chatt"]  # börjar först, så att de inte blir ensamma kvar på slutet
 

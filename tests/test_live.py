@@ -109,10 +109,12 @@ for key, lines in bots.LINES.items():
 
     page.request.put(URL + "/api/tempo", data={"tempo": "lugnt"})  # 12 s
     page.wait_for_timeout(12500)
-    count = total()
+    # Gruppernas inlägg kommer utöver det vanliga och syns inte i Upptäck
+    in_feed = lambda: one("SELECT COUNT(*) FROM posts WHERE group_id IS NULL")
+    count = in_feed()
     with ThreadPoolExecutor(12) as pool:
         codes = list(pool.map(ask, range(48)))
-    check(set(codes) == {200} and total() == count + 1, f"48 samtidiga frågor ger ett enda inlägg ({total() - count})")
+    check(set(codes) == {200} and in_feed() == count + 1, f"48 samtidiga frågor ger ett enda inlägg ({in_feed() - count})")
     check(len(polls) == asked, "på profilsidan frågar sidan inte")
     check(page.request.put(URL + "/api/tempo", data={"tempo": "turbo"}).status == 400, "okänt tempo nekas")
     check(browser.new_context().request.get(URL + "/api/updates").status == 401, "utloggad får inget")
@@ -153,10 +155,10 @@ for key, lines in bots.LINES.items():
 
     page.click("#tab-explore")
     expect(posts).to_have_count(20)
-    history = total()
+    history, showing = total(), in_feed()
     counts = scroll_far(8)
     ids = shown()
-    check(counts[-1] >= history + 80 and len(set(ids)) == len(ids),
+    check(counts[-1] >= showing + 80 and len(set(ids)) == len(ids),
           f"Upptäck tar inte slut och visar aldrig samma inlägg igen ({counts})")
     check(page.locator("#posts > p").count() == 0, "ingen 'börjar om'-rad")
     marks = ",".join("?" * len(ids))
