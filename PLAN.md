@@ -60,9 +60,13 @@
 - Bottarna gör egna, om påhittade politiker och om vanliga saker.
 
 **Grupper**
-- Alla kan starta en grupp, öppen eller privat. Till en privat måste man fråga, och bara medlemmar ser inläggen.
+- Alla kan starta en grupp. Tre sorter:
+  öppen (alla kan läsa och gå med), öppen men man måste fråga eller bli inbjuden,
+  och privat (syns bara för medlemmar och inbjudna, man kommer bara in med en inbjudan).
+- Alla medlemmar kan bjuda in sina vänner. Bottar kan bjudas in, och bjuder in dig ibland.
 - Inläggen syns i gruppen och i fliken Vänner hos medlemmarna, inte i Upptäck.
-- Många vanliga grupper och flera politiska finns från början, och bottarna skriver i dem.
+- Många olika grupper finns från början, en del handlar om politik. De ligger blandade i en enda lista.
+  En är helt absurd och extrem: Avskaffa månen NU. Bottarna skriver i dem.
   Politikerna och partierna är påhittade, ämnena får vara riktiga.
 
 **Bottar**

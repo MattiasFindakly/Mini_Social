@@ -62,11 +62,13 @@ def bot_tick(viewer):
             if not seconds or time.monotonic() - last_bot_post < seconds:
                 return
             friends = memory.circle(viewer["id"])
-            new = bot_polls.new_poll(conn, friends, viewer) if random.random() < bot_polls.CHANCE else None
+            new = bot_polls.new_poll(conn, friends, viewer) if bot_polls.is_time(conn) else None
             new = new or botlife.new_post(conn, friends, viewer)
             if random.random() < bot_stories.CHANCE:
                 bot_stories.remove_old(conn)
                 bot_stories.new_story(conn)
+            if random.random() < bot_groups.INVITE:
+                bot_groups.invite_viewer(conn, friends, viewer)
             extra = bot_groups.new_post(conn, friends, viewer) if random.random() < bot_groups.CHANCE else None
         if extra:
             memory.add_post(*extra)

@@ -1,14 +1,15 @@
 // Grupper: listan under fliken Grupper, och sidan för en grupp
 const groups = (() => {
-  const ICONS = "👥 🏛️ 🗳️ 🎤 ☕ 🥐 🍕 🍝 🎮 🎧 🎬 📚 💪 🚲 ⚽ 🐈 🐶 🪴 🌈 🌇 ✈️ 🏠 🛒 💻 📸 🤫 💔 🔥".split(" ");
+  const ICONS = "👥 🏛️ 🗳️ 🌚 🎤 ☕ 🥐 🍕 🍝 🎮 🎧 🎬 📚 💪 🚲 ⚽ 🐈 🐶 🪴 🌈 🌇 ✈️ 🏠 🛒 💻 📸 🤫 💔 🔥".split(" ");
   const form = $("#group-form");
   let all = [];        // grupperna i listan
   let current = null;  // gruppen som visas
   let editing = null;  // gruppen som ändras i rutan, null = en ny
+  let inviteNext = null; // nystartad privat grupp: visa inbjudningarna direkt
 
   const members = (group) => (group.members === 1 ? "1 medlem" : `${group.members} medlemmar`);
-  const facts = (group) =>
-    [group.private ? "🔒 Privat" : "Öppen", group.political ? "🏛️ Politik" : "", members(group)].filter(Boolean).join(" · ");
+  const KINDS = { open: "Öppen", ask: "Öppen, men man måste fråga", private: "🔒 Privat" };
+  const facts = (group) => `${KINDS[group.kind]} · ${members(group)}`;
 
   // ---------- Listan ----------
 
@@ -21,18 +22,35 @@ const groups = (() => {
       el("div", "small group-description", group.description));
     link.append(el("span", "group-icon", group.icon), text);
     row.append(link);
+    if (group.invited_by) text.append(el("div", "small invited-by", `${group.invited_by} har bjudit in dig`));
     if (group.asking) row.append(el("span", "badge", group.asking));
-    if (group.status !== "member") row.append(joinButton(group, (updated) => {
-      all = all.map((other) => (other.id === updated.id ? { ...other, ...updated } : other));
+    const done = (updated) => { // null = en privat grupp man tackat nej till
+      all = all.flatMap((other) => (other.id !== group.id ? [other] : updated ? [{ ...other, ...updated }] : []));
       renderList();
-      if (updated.status === "member") location.hash = `#/g/${updated.id}`;
-    }));
+      if (updated?.status === "member") location.hash = `#/g/${updated.id}`;
+    };
+    if (group.status !== "member") row.append(...joinButtons(group, done));
     return row;
+  }
+
+  // Gå med, fråga eller ångra. Är man inbjuden: ja eller nej.
+  function joinButtons(group, done) {
+    const buttons = [joinButton(group, done)];
+    if (group.status === "invited") {
+      buttons.push(button("button secondary small-button", "Nej tack", async () => {
+        try {
+          done(await api(`groups/${group.id}/join`, undefined, "DELETE"));
+        } catch (e) {
+          alert(e.message);
+        }
+      }));
+    }
+    return buttons;
   }
 
   function joinButton(group, done) {
     const asked = group.status === "asked";
-    const label = asked ? "Förfrågan skickad" : group.private ? "Be om att gå med" : "Gå med";
+    const label = asked ? "Förfrågan skickad" : group.kind === "ask" && group.status !== "invited" ? "Be om att gå med" : "Gå med";
     const join = button(`button${asked ? " secondary" : ""} small-button`, label, async () => {
       join.disabled = true;
       try {
@@ -50,11 +68,10 @@ const groups = (() => {
     const words = $("#group-search").value.trim().toLowerCase();
     const found = all.filter((group) => `${group.name} ${group.description}`.toLowerCase().includes(words));
     const mine = found.filter((group) => group.status === "member");
-    const other = found.filter((group) => group.status !== "member");
     const sections = [
+      ["💌 Du är inbjuden", found.filter((group) => group.status === "invited")],
       ["Dina grupper", mine],
-      ["🏛️ Politik", other.filter((group) => group.political)],
-      ["Allt möjligt", other.filter((group) => !group.political)],
+      ["Hitta grupper", found.filter((group) => ["none", "asked"].includes(group.status))],
     ];
     $("#group-list").replaceChildren(...sections.filter(([, some]) => some.length).map(([title, some]) => {
       const section = el("section", "card group-section");
@@ -85,11 +102,14 @@ const groups = (() => {
     const id = current.id;
     try {
       const group = await api(`groups/${id}/${path}`, data, method);
-      if (current?.id === id) renderGroup(group);
+      if (current?.id === id) renderOrLeave(group);
     } catch (e) {
       alert(e.message);
     }
   }
+
+  // Har man lämnat en privat grupp finns den inte längre för en
+  const renderOrLeave = (group) => (group ? renderGroup(group) : (location.hash = "#/grupper"));
 
   function memberRow(group, user) {
     const row = el("div", "member-row");
@@ -119,10 +139,16 @@ const groups = (() => {
     $("#group-description").textContent = group.description;
 
     const buttons = [];
-    if (group.status !== "member") buttons.push(joinButton(group, renderGroup));
-    else if (!group.is_owner) {
+    if (group.status === "member") {
+      buttons.push(button("button small-button", "💌 Bjud in vänner", openInvites));
+    } else {
+      buttons.push(...joinButtons(group, renderOrLeave));
+    }
+    $("#group-invited").textContent = group.invited_by ? `💌 ${group.invited_by} har bjudit in dig` : "";
+    if (group.status === "member" && !group.is_owner) {
       buttons.push(button("button secondary small-button", "✓ Medlem. Lämna?", () => {
-        if (confirm(`Lämna ${group.name}?`)) act("join", undefined, "DELETE");
+        const back = group.kind === "private" ? " Du kommer bara in igen om någon bjuder in dig." : "";
+        if (confirm(`Lämna ${group.name}?${back}`)) act("join", undefined, "DELETE");
       }));
     }
     if (group.is_owner) {
@@ -160,23 +186,77 @@ const groups = (() => {
     current = null;
     try {
       const group = await api(`groups/${id}`);
-      if (now === view) renderGroup(group);
-    } catch (e) {
       if (now !== view) return;
-      $("#group").hidden = true;
-      $("#group-error").textContent = e.message;
-      $("#group-error").hidden = false;
+      renderGroup(group);
+      if (inviteNext === group.id) openInvites();
+      inviteNext = null;
+    } catch (e) {
+      if (now === view) showError(e);
     }
+  }
+
+  function showError(e) {
+    current = null;
+    $("#group").hidden = true;
+    $("#group-posts").replaceChildren();
+    $("#group-error").textContent = e.message;
+    $("#group-error").hidden = false;
   }
 
   // Nya medlemmar och förfrågningar dyker upp av sig själva. true = det går att fråga efter nya inlägg.
   async function poll() {
     if (!current) return false;
     const [now, before] = [view, changes];
-    const group = await api(`groups/${current.id}`);
+    let group;
+    try {
+      group = await api(`groups/${current.id}`);
+    } catch (e) {
+      // Borttagen ur en privat grupp, eller så finns den inte längre
+      if (now === view && e.message === "Gruppen finns inte") showError(e);
+      return false;
+    }
     if (now !== view || before !== changes || !current) return false;
     if (JSON.stringify(group) !== JSON.stringify(current)) renderGroup(group);
     return group.can_see;
+  }
+
+  // ---------- Bjuda in ----------
+
+  function inviteRow(id, user) {
+    const row = el("div", "member-row");
+    const toggle = button("", "", async () => {
+      toggle.disabled = true;
+      try {
+        ({ invited: user.invited } = await api(`groups/${id}/invites/${user.username}`,
+          user.invited ? undefined : {}, user.invited ? "DELETE" : "POST"));
+      } catch (e) {
+        alert(e.message);
+      }
+      label();
+      toggle.disabled = false;
+    });
+    const label = () => {
+      toggle.className = `button small-button${user.invited ? " secondary" : ""}`;
+      toggle.textContent = user.invited ? "✓ Inbjuden" : "Bjud in";
+      toggle.title = user.invited ? "Klicka för att ångra" : "";
+    };
+    label();
+    row.append(person(user, `@${user.username}`), toggle);
+    return row;
+  }
+
+  async function openInvites() {
+    const { id, name } = current;
+    try {
+      const friends = await api(`groups/${id}/friends`);
+      if (current?.id !== id) return;
+      $("#invite-title").textContent = `Bjud in till ${name}`;
+      $("#invite-list").replaceChildren(...friends.map((user) => inviteRow(id, user)));
+      $("#no-invites").hidden = friends.length > 0;
+      $("#invite-dialog").showModal();
+    } catch (e) {
+      alert(e.message);
+    }
   }
 
   // ---------- Starta eller ändra ----------
@@ -197,8 +277,7 @@ const groups = (() => {
       form.elements.name.value = group.name;
       form.elements.description.value = group.description;
       form.elements.icon.value = group.icon;
-      form.elements.private.value = group.private ? "1" : "";
-      form.elements.political.checked = group.political;
+      form.elements.kind.value = group.kind;
     }
     $("#group-dialog").showModal();
     form.elements.name.focus();
@@ -206,18 +285,20 @@ const groups = (() => {
   $("#new-group").addEventListener("click", () => openForm(null));
 
   onSubmit(form, async () => {
-    const { name, description, icon, political } = form.elements;
+    const { name, description, icon, kind } = form.elements;
     const data = {
       name: name.value,
       description: description.value,
       icon: icon.value || "👥",
-      private: form.elements.private.value === "1",
-      political: political.checked,
+      kind: kind.value,
     };
     const group = editing ? await api(`groups/${editing.id}`, data, "PUT") : await api("groups", data);
     $("#group-dialog").close();
     if (editing) renderGroup(group);
-    else location.hash = `#/g/${group.id}`;
+    else {
+      inviteNext = group.kind === "private" ? group.id : null; // en privat grupp är tom tills man bjudit in någon
+      location.hash = `#/g/${group.id}`;
+    }
   });
 
   function clear() {

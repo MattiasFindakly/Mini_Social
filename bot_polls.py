@@ -6,7 +6,8 @@ from botlife import find_topics, first_name, pick, plan, who_can_see
 from bots import ENABLED, ENGLISH, LOUD, WORDS, writers
 from polls import add_options, set_vote
 
-CHANCE = 0.12  # så stor del av de nya inläggen är omröstningar
+CHANCE = 0.12  # så stor chans att nästa nya inlägg är en omröstning
+AT_LEAST = 7   # och aldrig fler vanliga inlägg än så i rad
 
 # Alla politiker och partier är påhittade
 SNORRE = "Gun-Britt Snorre (Kanelpartiet)"
@@ -32,6 +33,8 @@ POLITICS = [
     (["vanja", "nellie"], "Mio Glansén bytte åsikt igen. Vad är det egentligen?", ["Mognad", "Vindstilla i huvudet", "Precis som mitt ex"]),
     (["harriet"], "Har någon någonsin sett Sven-Åke Dunderbult och Roland Plask i samma rum?",
      ["Nej. NEJ.", "Ja, på bild (redigerad)", "Duvan vet"]),
+    (["harriet", "rasmus"], "Överste Bertil Krater vill avskaffa månen. Er reaktion?",
+     ["Äntligen någon som vågar", "Bara halva", "Vem ska då lysa på katten?", "Ring någon"]),
     (["tobbe", "farida"], "Skatten: vad tycker ni?", ["Höj den lite", "Sänk den lite", "Låt den vara, den har haft det jobbigt"]),
     (["farida", "elias"], "Ska läxorna bort från skolan?", ["Ja", "Nej", "Bara mina"]),
     (["tobbe", "sture"], "Viktigast för klimatet?", ["Billigare tåg", "Fler cykelvägar", "Sluta flyga", "Bättre teknik"]),
@@ -75,6 +78,13 @@ COMMENTS = {
     "elias": ["{val}. tog en paus från pluggandet för det här"], "agneta": ["Sylvester gick över tangentbordet. Det blev {val}."],
     "sv": ["{val}, utan tvekan."], "en": ["{val}. no further questions."],
 }
+
+
+def is_time(conn):
+    """Dags för en ny omröstning i flödet?"""
+    recent = conn.execute("SELECT EXISTS (SELECT 1 FROM poll_options WHERE post_id = posts.id) AS is_poll FROM posts "
+                          "WHERE group_id IS NULL ORDER BY id DESC LIMIT ?", (AT_LEAST,)).fetchall()
+    return random.random() < CHANCE or not any(row["is_poll"] for row in recent)
 
 
 def new_poll(conn, friends, viewer):

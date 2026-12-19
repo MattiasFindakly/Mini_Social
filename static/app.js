@@ -1197,6 +1197,8 @@ function noticeAction(notice) {
     case "addition": return "byggde vidare på ditt inlägg";
     case "group_request": return `vill gå med i ${notice.group.name}`;
     case "group_ok": return `släppte in dig i ${notice.group.name}`;
+    case "group_invite": return `bjöd in dig till ${notice.group.name}`;
+    case "group_joined": return `gick med i ${notice.group.name}`;
     default: return "sa ja till din vänförfrågan";
   }
 }

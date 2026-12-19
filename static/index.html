@@ -141,6 +141,7 @@
               <h2 id="group-name"></h2>
               <div id="group-facts" class="muted small"></div>
               <p id="group-description" class="post-text"></p>
+              <p id="group-invited" class="invited-by"></p>
               <div id="group-buttons" class="friendship"></div>
             </div>
             <div id="group-requests" class="group-people" hidden></div>
@@ -329,6 +330,13 @@
       <button type="button" id="viewer-next" class="viewer-nav" aria-label="Nästa">›</button>
     </dialog>
 
+    <dialog id="invite-dialog">
+      <h3 id="invite-title"></h3>
+      <div id="invite-list"></div>
+      <p id="no-invites" class="muted" hidden>Alla dina vänner är redan med.</p>
+      <button type="button" class="button close">Klar</button>
+    </dialog>
+
     <dialog id="group-dialog">
       <form id="group-form">
         <h3 id="group-form-title"></h3>
@@ -336,12 +344,12 @@
         <label>Beskrivning<textarea name="description" rows="3" maxlength="300"></textarea></label>
         <label class="inline">Symbol <select name="icon"></select></label>
         <label class="inline">Vem får vara med?
-          <select name="private">
-            <option value="">Öppen: alla kan gå med</option>
-            <option value="1">Privat: man måste fråga</option>
+          <select name="kind">
+            <option value="open">Öppen: alla kan gå med</option>
+            <option value="ask">Öppen, men man måste fråga</option>
+            <option value="private">🔒 Privat: bara inbjudna</option>
           </select>
         </label>
-        <label class="inline"><input type="checkbox" name="political"> 🏛️ Handlar om politik</label>
         <p class="error" role="alert"></p>
         <div class="actions">
           <button type="button" class="button secondary close">Avbryt</button>

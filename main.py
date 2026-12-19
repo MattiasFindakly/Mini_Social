@@ -209,6 +209,7 @@ def init_db():
         conn.executescript(groups.GROUP_SQL)
         for table in ("posts", "notifications"):
             add_column(conn, table, "group_id", "INTEGER REFERENCES user_groups(id) ON DELETE CASCADE")
+        add_column(conn, "user_groups", "ask", "INTEGER NOT NULL DEFAULT 0")
         conn.executescript(groups.GROUP_TRIGGERS)
 
 

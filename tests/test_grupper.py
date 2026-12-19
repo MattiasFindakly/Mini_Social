@@ -1,10 +1,11 @@
-"""Grupper: öppna och privata, vem som ser vad, och bottarna i dem."""
+"""Grupper: öppna, sådana man måste fråga, och privata med inbjudan. Vem som ser vad, och bottarna i dem."""
 import os
 import random
 import re
 import subprocess
 import sys
 
+from fastapi import HTTPException
 from playwright.sync_api import expect, sync_playwright
 
 from common import PROJECT, SHOTS, URL, check, temp_folder, vimmel
@@ -38,6 +39,14 @@ def query(sql, *values):
         return [tuple(row) for row in conn.execute(sql, values)]
 
 
+def refused(call, *args, **kwargs):
+    """Felkoden man får, eller None om det gick."""
+    try:
+        call(*args, **kwargs)
+    except HTTPException as error:
+        return error.status_code
+
+
 def pass_time(seconds):
     bot_clock.run_bot_plans()  # startar klockan
     for _ in range(seconds):
@@ -46,9 +55,9 @@ def pass_time(seconds):
 
 
 slots = {slot: max(options, key=len) for slot, options in bots.WORDS.items()}
-for name, icon, private, political, owner, members, description, lines in bg.GROUPS:
+for name, icon, kind, owner, members, description, lines in bg.GROUPS:
     people = {owner, *members.split()}
-    assert people <= set(ids) and len(name) <= 40 and len(description.format(**slots)) <= 300, name
+    assert kind in g.KINDS and people <= set(ids) and len(name) <= 40 and len(description.format(**slots)) <= 300, name
     assert len(lines) >= 5 and len({line[1] for line in lines}) == len(lines), name
     for who, text, *options in lines:
         assert who in people and "{" not in text.format(**slots), (name, text)
@@ -58,12 +67,25 @@ for lines in bg.IN_YOURS.values():
 with m.db() as conn:
     bg.create(conn)
 listed = g.list_groups(user=bo)
-political = [group["name"] for group in listed if group["political"]]
-check(len(listed) == len(bg.GROUPS) and len(political) >= 6 and len(listed) - len(political) >= 15,
-      f"{len(political)} politiska grupper och {len(listed) - len(political)} andra, inlagda en enda gång")
+hidden_names = {name for name, _, kind, *_ in bg.GROUPS if kind == "private"}
+kinds = [group["kind"] for group in listed]
+check(len(hidden_names) == 2 and {group["name"] for group in listed} == {name for name, *_ in bg.GROUPS} - hidden_names
+      and len(listed) == len(bg.GROUPS) - 2 and kinds.count("ask") == 5 and kinds.count("open") >= 20,
+      "öppna grupper och sådana man måste fråga finns i listan, inlagda en enda gång, men inte de privata")
 
-by_name = {group["name"]: group["id"] for group in listed}
-club, secret = by_name["Kattklubben"], by_name["Majvors skvallerrum"]
+by_name = {name: group_id for name, group_id in query("SELECT name, id FROM user_groups")}
+club, bikes, secret = by_name["Kattklubben"], by_name["Cykelrummet"], by_name["Majvors skvallerrum"]
+
+# En databas från förra versionen får den nya gruppen och de nya sorterna, men inget läggs in två gånger
+with m.db() as conn:
+    conn.execute("DELETE FROM user_groups WHERE name = 'Avskaffa månen NU'")
+    conn.execute("UPDATE user_groups SET private = (name = 'Cykelrummet'), ask = 0")
+    conn.execute("UPDATE settings SET value = 'klart' WHERE key = 'bot_groups'")
+    bg.create(conn)
+    bg.create(conn)
+m.memory.load()
+check({(x["name"], x["kind"]) for x in g.list_groups(user=bo)} == {(x["name"], x["kind"]) for x in listed}
+      and len(query("SELECT 1 FROM user_groups")) == len(bg.GROUPS), "en äldre databas uppgraderas rätt")
 feed = lambda **k: [post["id"] for post in m.list_posts(user=bo, **k)]
 group_posts = {i for (i,) in query("SELECT id FROM posts WHERE group_id IS NOT NULL")}
 check(not group_posts & {*feed(feed="all"), *feed(feed="friends")}, "utan medlemskap syns gruppernas inlägg inte i flödena")
@@ -81,17 +103,41 @@ active = {user for table in ("post_reactions", "comments", "poll_votes")
           for (user,) in query(f"SELECT user_id FROM {table} WHERE post_id = ?", new["id"])}
 check(active and active <= members, f"bara medlemmar reagerar, kommenterar och röstar ({len(active)} stycken)")
 
-# Privat grupp med en bot som startat den
+# En grupp där man måste fråga
+check(len(feed(group=bikes)) == 3, "en grupp där man måste fråga går att läsa utan att vara med")
+check(refused(m.create_post, text="x", image=None, extend="none", group=bikes, user=bo) == 403, "men inte att skriva i")
 answers = []
 for _ in range(25):
-    g.join_group(secret, user=bo)
+    g.join_group(bikes, user=bo)
     pass_time(125)
-    answers.append(g.get_group(secret, user=bo)["status"])
+    answers.append(g.get_group(bikes, user=bo)["status"])
     if answers[-1] == "member" and len(set(answers)) == 2:
         break
-    g.leave_group(secret, user=bo)
-check({"none", "member"} == set(answers), "Majvor säger oftast ja, ibland nej, och då kan man fråga igen")
+    g.leave_group(bikes, user=bo)
+check({"none", "member"} == set(answers), "Sture säger oftast ja, ibland nej, och då kan man fråga igen")
 check(query("SELECT COUNT(*) FROM notifications WHERE kind = 'group_ok' AND user_id = 1")[0][0] == 1, "man får veta att man är insläppt")
+
+# En privat grupp: finns inte för en förrän en vän bjuder in
+check([refused(call, secret, user=bo) for call in (g.get_group, g.join_group, g.leave_group, g.friends_to_invite)] == [404] * 4
+      and refused(m.list_posts, group=secret, user=bo) == 404, "en privat grupp syns inte alls utan inbjudan")
+invites = []
+for _ in range(60):
+    with m.db() as conn:
+        bg.invite_viewer(conn, m.memory.circle(1), bo)
+        bg.invite_viewer(conn, m.memory.circle(1), bo)
+    waiting = [group for group in g.list_groups(user=bo) if group["status"] == "invited"]
+    assert len(waiting) == 1, "en inbjudan i taget"
+    invites.append(waiting[0]["id"])
+    if invites[-1] == secret:
+        break
+    g.leave_group(invites[-1], user=bo)  # nej tack
+check(invites[-1] == secret and len(set(invites)) == len(invites), f"botvänner bjuder in, men aldrig igen efter ett nej ({len(invites)})")
+notices = [n for n in m.notifications(user=bo) if n["kind"] == "group_invite"]
+check(len(notices) == 1 and notices[0]["group"]["id"] == secret and waiting[0]["invited_by"] == notices[0]["users"][0]["name"],
+      f"man får en avisering om vem som bjudit in ({waiting[0]['invited_by']})")
+check(not g.get_group(secret, user=bo)["can_see"] and refused(m.list_posts, group=secret, user=bo) == 403,
+      "men ser inget i gruppen förrän man tackat ja")
+check(g.join_group(secret, user=bo)["status"] == "member" and len(feed(group=secret)) == 3, "med en inbjudan kommer man in direkt")
 m.create_post(text="HEMLIGHET i gruppen", image=None, extend="none", group=secret, user=bo)
 hidden = m.create_post(text="HEMLIGHET två", image=None, extend="none", group=secret, user=bo)["id"]
 m.create_comment(hidden, text="HEMLIGHET tre", parent_id=None, image=None, user=bo)
@@ -107,20 +153,41 @@ leaks = query("SELECT text FROM posts WHERE text LIKE '%HEMLIG%' AND user_id != 
 check(not leaks and not query("SELECT 1 FROM bot_plans WHERE data LIKE '%HEMLIG%'"), "det man skriver i en grupp skvallras det inte om utanför")
 
 # Din egen grupp
-mine = g.create_group(g.Group(name="Bos gäng", private=False), user=bo)["id"]
+mine = g.create_group(g.Group(name="Bos gäng"), user=bo)["id"]
 pass_time(420)
 joined = g.get_group(mine, user=bo)
 check(4 <= joined["members"] <= 8, f"bottar går med i din grupp ({joined['members'] - 1} stycken)")
-closed = g.create_group(g.Group(name="Bos hemliga", private=True), user=bo)["id"]
+closed = g.create_group(g.Group(name="Bos hemliga", kind="private"), user=bo)["id"]
 pass_time(420)
-asking = g.get_group(closed, user=bo)
-check(asking["members"] == 1 and {user["username"] for user in asking["requests"]} == {"pimsol", "majvoro", "tobbew"},
-      "till din privata frågar dina botvänner")
+alone = g.get_group(closed, user=bo)
+check(alone["members"] == 1 and not alone["requests"], "till din privata kommer ingen av sig själv")
+friends = {"pimsol", "majvoro", "tobbew"}
+check({f["username"] for f in g.friends_to_invite(closed, user=bo)} == friends
+      and refused(g.invite, closed, "sture" if query("SELECT 1 FROM users WHERE username = 'sture'") else
+                  query("SELECT username FROM users WHERE id = ?", ids["sture"])[0][0], user=bo) == 403, "man bjuder in sina vänner, ingen annan")
+g.invite(closed, "pimsol", user=bo)
+g.take_back_invite(closed, "pimsol", user=bo)
+pass_time(125)
+check(g.get_group(closed, user=bo)["members"] == 1, "en inbjudan går att ångra")
+for _ in range(12):  # någon gång säger de nej, då får man bjuda in igen
+    for friend in g.friends_to_invite(closed, user=bo):
+        g.invite(closed, friend["username"], user=bo)
+    pass_time(125)
+came = {user["username"] for user in g.get_group(closed, user=bo)["people"]}
+check(came == friends | {"bobo"}, "de man bjuder in kommer med")
+check(len([n for n in m.notifications(user=bo) if n["kind"] == "group_joined"]) == 3, "och man får veta det")
+asked = g.create_group(g.Group(name="Bos kö", kind="ask"), user=bo)["id"]
+pass_time(420)
+queue = g.get_group(asked, user=bo)
+check(queue["members"] == 1 and 3 <= len(queue["requests"]) <= 7, f"till gruppen där man måste fråga står de i kö ({len(queue['requests'])})")
+opened = g.edit_group(asked, g.Group(name="Bos kö", kind="open"), user=bo)
+check(opened["members"] == 1 + len(queue["requests"]) and not opened["requests"], "öppnas gruppen kommer alla i kön med")
+check(refused(g.create_group, g.Group(name="Konstig", kind="hemlig"), user=bo) == 400, "okänd sort nekas")
 bot_clock.LIVE_SCALE = 0.00001
 for _ in range(250):
     bot_clock.bot_tick(bo)
 where = query("SELECT group_id, COUNT(*) FROM posts WHERE group_id IS NOT NULL AND user_id != 1 AND id > ? GROUP BY group_id", hidden)
-inside = sum(n for group, n in where if group in (club, secret, mine))
+inside = sum(n for group, n in where if group in (club, bikes, secret, mine, closed, asked))
 check(inside > 30 and len(where) > 8 and dict(where).get(mine), f"de skriver mest där du är med ({inside} av {sum(n for _, n in where)})")
 bad = query("SELECT COUNT(*) FROM posts WHERE group_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM group_members gm "
             "WHERE gm.group_id = posts.group_id AND gm.user_id = posts.user_id AND accepted)")[0][0]
@@ -173,11 +240,15 @@ with vimmel(seed=people) as (db_file, uploads), sync_playwright() as p:
     form.locator("[name=name]").fill("Bok <b>klubben</b>")
     form.locator("[name=description]").fill("Vi läser.")
     form.locator("[name=icon]").select_option("📚")
-    form.locator("[name=private]").select_option("1")
+    form.locator("[name=kind]").select_option("private")
     anna.screenshot(path=SHOTS / "60-ny-grupp.png")
     anna.click("#group-save")
     expect(anna.locator("#group-name")).to_have_text("Bok <b>klubben</b>")
     expect(anna.locator("#group-facts")).to_have_text("🔒 Privat · 1 medlem")
+    invites = anna.locator("#invite-dialog")
+    expect(invites.locator(".member-row")).to_have_count(1)  # bara Bo är hennes vän
+    expect(invites).to_contain_text("Bjud in till Bok <b>klubben</b>")
+    invites.get_by_role("button", name="Klar").click()
     publish(anna, "Hemligt boktips")
     expect(anna.locator("#group-posts .post-text")).to_have_text(["Hemligt boktips"])
     group_id = re.search(r"\d+$", anna.url)[0]
@@ -194,27 +265,45 @@ with vimmel(seed=people) as (db_file, uploads), sync_playwright() as p:
         ("POST", f"posts/{post_id}/additions", {"form": {"text": "x"}}),
         ("POST", "posts", {"form": {"text": "x", "group": group_id}}), ("DELETE", f"posts/{post_id}"),
         ("PUT", f"groups/{group_id}", {"data": {"name": "Min"}}), ("DELETE", f"groups/{group_id}"),
-        ("POST", f"groups/{group_id}/members/bo"), ("DELETE", f"groups/{group_id}/members/anna")]]
-    check(codes == [403, 403, 404, 404, 404, 404, 404, 404, 403, 403, 403, 403, 403, 403], f"utanför går inget att nå {codes}")
-    page_of = api(bo, "GET", f"groups/{group_id}").json()
+        ("POST", f"groups/{group_id}/members/bo"), ("DELETE", f"groups/{group_id}/members/anna"),
+        ("GET", f"groups/{group_id}"), ("POST", f"groups/{group_id}/join"), ("DELETE", f"groups/{group_id}/join"),
+        ("GET", f"groups/{group_id}/friends"), ("POST", f"groups/{group_id}/invites/bo")]]
+    check(codes[9] == 403 and codes[:9] + codes[10:] == [404] * 18, f"utanför finns gruppen inte {codes}")
     seen = [api(bo, "GET", path).text() for path in ("posts?feed=friends", "posts?feed=all", "posts?author=anna",
-                                                     f"live?posts={post_id}&comments={post_id}", "users/anna")]
-    check(page_of["people"] == [] and not page_of["can_see"] and not any("Hemligt" in text for text in seen),
-          "inlägget syns inte heller i flöden, på profilen eller i uppdateringen")
+                                                     f"live?posts={post_id}&comments={post_id}", "users/anna", "groups")]
+    check(not any("Hemligt" in text or "klubben" in text for text in seen),
+          "den syns inte heller i listan, flöden, på profilen eller i uppdateringen")
 
+    check(api(anna, "POST", f"groups/{group_id}/invites/cia").status == 403, "den som inte är ens vän går inte att bjuda in")
+    anna.get_by_role("button", name="Bjud in vänner").click()
+    toggle = invites.locator(".member-row", has_text="Bo Berg").locator("button")
+    toggle.click()
+    expect(toggle).to_have_text("✓ Inbjuden")
+    toggle.click()
+    expect(toggle).to_have_text("Bjud in")
+    check(api(bo, "GET", f"groups/{group_id}").status == 404, "inbjudan går att ångra")
+    toggle.click()
+    expect(toggle).to_have_text("✓ Inbjuden")
+    anna.screenshot(path=SHOTS / "61-bjud-in.png")
+    invites.get_by_role("button", name="Klar").click()
+    expect(bo.locator("#toast")).to_contain_text("Anna Ek bjöd in dig till Bok <b>klubben</b>", timeout=12000)
+    bo.goto(URL + "/#/grupper")
+    expect(bo.locator(".group-section h3")).to_have_text(["💌 Du är inbjuden"])
+    expect(bo.locator(".group-row")).to_contain_text("Anna Ek har bjudit in dig")
+    bo.screenshot(path=SHOTS / "66-inbjuden.png")
+    bo.locator(".group-row").get_by_role("button", name="Nej tack").click()
+    expect(bo.locator("#no-groups")).to_be_visible()
+    check(api(bo, "GET", f"groups/{group_id}").status == 404, "tackar man nej försvinner gruppen")
+    api(anna, "POST", f"groups/{group_id}/invites/bo")
     bo.goto(URL + f"/#/g/{group_id}")
     expect(bo.locator("#group-locked")).to_be_visible()
+    expect(bo.locator("#group-invited")).to_have_text("💌 Anna Ek har bjudit in dig")
     expect(bo.locator("#post-form")).to_be_hidden()
-    bo.get_by_role("button", name="Be om att gå med").click()
-    expect(bo.locator("#group-buttons")).to_have_text("Förfrågan skickad")
-    expect(anna.locator("#toast")).to_contain_text("Bo Berg vill gå med i Bok <b>klubben</b>", timeout=12000)
-    expect(anna.locator("#group-requests")).to_contain_text("Bo Berg", timeout=12000)
-    anna.screenshot(path=SHOTS / "61-grupp-forfragan.png")
-    anna.get_by_role("button", name="Släpp in").click()
-    expect(anna.locator("#group-facts")).to_contain_text("2 medlemmar")
-    expect(bo.locator("#toast")).to_contain_text("Anna Ek släppte in dig i Bok <b>klubben</b>", timeout=12000)
-    expect(bo.locator("#group-posts .post-text")).to_have_text(["Hemligt boktips"], timeout=12000)
-    check(True, "man frågar, blir insläppt, och ser då inläggen av sig själv")
+    bo.locator("#group-buttons").get_by_role("button", name="Gå med").click()
+    expect(bo.locator("#group-posts .post-text")).to_have_text(["Hemligt boktips"])
+    expect(anna.locator("#toast")).to_contain_text("Bo Berg gick med i Bok <b>klubben</b>", timeout=12000)
+    expect(anna.locator("#group-facts")).to_contain_text("2 medlemmar", timeout=12000)
+    check(True, "man blir inbjuden, tackar ja och ser då inläggen")
 
     publish(bo, "Tack för att jag fick komma in")
     expect(anna.locator("#group-posts .post-text").first).to_have_text("Tack för att jag fick komma in", timeout=12000)
@@ -240,19 +329,18 @@ with vimmel(seed=people) as (db_file, uploads), sync_playwright() as p:
     check(api(bo, "GET", f"posts/{post_id}").status == 404 and "Hemligt" not in api(bo, "GET", "posts?feed=friends").text(),
           "den som startat gruppen tar bort inlägg och medlemmar, och då är det stängt igen")
 
-    # Öppen grupp, politik, ändra och ta bort
+    # Öppen grupp, en där man måste fråga, ändra och ta bort
     bo.goto(URL + "/#/grupper")
     bo.click("#new-group")
     bo.locator("#group-form [name=name]").fill("bok <b>KLUBBEN</b>")
     bo.click("#group-save")
     expect(bo.locator("#group-form .error")).to_have_text("Det finns redan en grupp som heter så")
     bo.locator("#group-form [name=name]").fill("Glasspartiet")
-    bo.locator("#group-form [name=political]").check()
     bo.click("#group-save")
-    expect(bo.locator("#group-facts")).to_have_text("Öppen · 🏛️ Politik · 1 medlem")
+    expect(bo.locator("#group-facts")).to_have_text("Öppen · 1 medlem")
     publish(bo, "Glass åt alla")
     cia.goto(URL + "/#/grupper")
-    expect(cia.locator(".group-section h3")).to_have_text(["🏛️ Politik", "Allt möjligt"])
+    expect(cia.locator(".group-section h3")).to_have_text(["Hitta grupper"])
     cia.fill("#group-search", "glass")
     expect(cia.locator(".group-row")).to_have_count(1)
     cia.locator(".group-row").get_by_role("button", name="Gå med").click()
@@ -264,19 +352,29 @@ with vimmel(seed=people) as (db_file, uploads), sync_playwright() as p:
     check(api(cia, "POST", "posts", form={"text": "x", "group": re.search(r"\d+$", bo.url)[0]}).status == 403,
           "öppna grupper kan alla läsa och gå med i, men bara medlemmar skriver")
     bo.get_by_role("button", name="Ändra gruppen").click()
-    bo.locator("#group-form [name=private]").select_option("1")
+    bo.locator("#group-form [name=kind]").select_option("ask")
     bo.click("#group-save")
-    expect(bo.locator("#group-facts")).to_contain_text("🔒 Privat")
-    expect(cia.locator("#group-locked")).to_be_visible(timeout=12000)
-    expect(cia.locator("#group-posts .post")).to_have_count(0)
-    cia.get_by_role("button", name="Be om att gå med").click()
+    expect(bo.locator("#group-facts")).to_have_text("Öppen, men man måste fråga · 1 medlem")
+    cia.get_by_role("button", name="Be om att gå med").click(timeout=12000)
     expect(cia.locator("#group-buttons")).to_have_text("Förfrågan skickad")
-    bo.get_by_role("button", name="Ändra gruppen").click()
-    bo.locator("#group-form [name=private]").select_option("")
-    bo.click("#group-save")
+    expect(cia.locator("#group-posts .post-text")).to_have_text(["Glass åt alla"])
+    expect(bo.locator("#toast")).to_contain_text("Cia Dal vill gå med i Glasspartiet", timeout=12000)
+    expect(bo.locator("#group-requests")).to_contain_text("Cia Dal", timeout=12000)
+    bo.get_by_role("button", name="Släpp in").click()
     expect(bo.locator("#group-facts")).to_contain_text("2 medlemmar")
-    expect(cia.locator("#group-posts .post-text")).to_have_text(["Glass åt alla"], timeout=12000)
-    check(True, "gruppen kan göras privat och öppen igen, och de som väntade kommer då med")
+    expect(cia.locator("#toast")).to_contain_text("Bo Berg släppte in dig i Glasspartiet", timeout=12000)
+    expect(cia.locator("#post-form")).to_be_visible(timeout=12000)
+    check(True, "måste man fråga kan man läsa ändå, och skriva när man blivit insläppt")
+    bo.get_by_role("button", name="Ändra gruppen").click()
+    expect(bo.locator("#group-form [name=kind]")).to_have_value("ask")
+    bo.locator("#group-form [name=kind]").select_option("private")
+    bo.click("#group-save")
+    expect(cia.locator("#group-facts")).to_contain_text("🔒 Privat", timeout=12000)
+    cia.get_by_role("button", name="Medlem. Lämna?").click()
+    expect(cia.locator("#no-groups")).to_be_visible()
+    check("Glasspartiet" not in api(cia, "GET", "groups").text(), "lämnar man en privat grupp finns den inte längre för en")
+    cia.goto(bo.url)
+    expect(cia.locator("#group-error")).to_have_text("Gruppen finns inte")
     check(api(bo, "DELETE", f"groups/{re.search(r'[0-9]+$', bo.url)[0]}/join").status == 400, "den som startat kan inte bara lämna")
     bo.get_by_role("button", name="Ta bort gruppen").click()
     expect(bo.locator("#group-list")).not_to_contain_text("Glasspartiet")
@@ -297,8 +395,15 @@ with vimmel(bots=True) as (db_file, uploads), sync_playwright() as p:
     form.locator("button").click()
     expect(page.locator("#app")).to_be_visible()
     page.goto(URL + "/#/grupper")
-    expect(page.locator(".group-row")).to_have_count(len(bg.GROUPS))
+    expect(page.locator(".group-row")).to_have_count(len(bg.GROUPS) - 2)
+    expect(page.locator(".group-section h3")).to_have_text(["Hitta grupper"])
     page.screenshot(path=SHOTS / "63-grupper-dark.png")
+    page.fill("#group-search", "månen")
+    page.locator(".group-row strong", has_text="Avskaffa månen NU").click()
+    expect(page.locator("#group-posts .post")).to_have_count(3)
+    page.screenshot(path=SHOTS / "67-manen-dark.png")
+    page.goto(URL + "/#/grupper")
+    page.fill("#group-search", "")
     page.locator(".group-row", has_text="Valstugan").get_by_role("button", name="Gå med").click()
     expect(page.locator("#group-posts .post")).to_have_count(3)
     page.screenshot(path=SHOTS / "64-valstugan-dark.png")

@@ -576,14 +576,17 @@ label.chip { cursor: pointer; }
 .group-head .post-text { margin: 8px 0 14px; }
 .group-people { width: 100%; padding-top: 14px; border-top: 1px solid var(--kant); }
 .group-people summary { cursor: pointer; font-size: 14px; font-weight: 600; color: var(--gra); }
-#group-people { max-height: 320px; overflow-y: auto; }
+#group-people, #invite-list { max-height: 320px; overflow-y: auto; }
+#invite-dialog h3 { margin: 0 0 12px; overflow-wrap: anywhere; }
+#invite-dialog .close { margin-top: 16px; }
+.invited-by { margin: 4px 0; font-weight: 600; color: var(--lila-mork); }
+.invited-by:empty { display: none; }
 .member-row { display: flex; align-items: center; gap: 8px; padding: 6px 0; }
 .member-row > :first-child { flex: 1; min-width: 0; }
 .post-group { display: inline-block; margin-bottom: 10px; padding: 3px 10px; border-radius: 999px; background: var(--lila-ljus); color: var(--lila-mork); font-size: 13px; font-weight: 600; }
 .post-group:hover { text-decoration: underline; }
 #group-posts .post-group { display: none; }
 #group-form-slot { margin-top: 16px; }
-#group-form input[type="checkbox"] { width: auto; }
 
 /* Aviseringar */
 #notice-list { margin: 12px -8px 0; }

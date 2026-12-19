@@ -63,8 +63,12 @@ for _ in range(220):
     bot_clock.bot_tick(bo)
 asked = [text for (text,) in query("SELECT DISTINCT posts.text FROM posts JOIN poll_options ON post_id = posts.id WHERE user_id != 1")]
 about_politics = sum(text in politics or "Snorre" in text or "val på" in text for text in asked)
-check(10 <= len(asked) <= 50 and 3 <= about_politics <= len(asked) - 3,
+check(20 <= len(asked) <= 60 and 3 <= about_politics <= len(asked) - 3,
       f"bottarna gör egna: {len(asked)} på 220 inlägg, {about_politics} om politik")
+marks = "".join(str(is_poll) for (is_poll,) in query("SELECT EXISTS (SELECT 1 FROM poll_options WHERE post_id = posts.id) "
+                                                     "FROM posts WHERE user_id != 1 AND group_id IS NULL ORDER BY id DESC LIMIT 200"))
+longest = max(len(part) for part in marks.split("1"))
+check(longest <= bp.AT_LEAST + 1, f"det går aldrig länge mellan dem (som mest {longest} vanliga inlägg i rad)")
 check(query("SELECT COUNT(*) FROM (SELECT post_id, COUNT(*) AS n FROM poll_options GROUP BY post_id) WHERE n < 2")[0][0] == 0,
       "alla har minst två svar")
 
