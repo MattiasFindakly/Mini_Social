@@ -13,6 +13,7 @@ from pydantic import BaseModel
 import botlife
 import bots
 import chat
+import stories
 from bot_clock import TEMPOS, bot_tick, get_tempo, run_bot_plans, tick_lock
 from core import (BASE, COOKIE, REACTIONS, SESSION_DAYS, UPLOADS, add_column, clean_name, clean_text, current_user,
                   db, delete_image, delete_images, edit_content, friend_status, friends_of, has_file, image_url,
@@ -20,7 +21,6 @@ from core import (BASE, COOKIE, REACTIONS, SESSION_DAYS, UPLOADS, add_column, cl
 from memory import INTERESTS, memory
 
 MAX_POST_LENGTH = 5000
-MAX_STORY_LENGTH = 200
 MAX_BIO_LENGTH = 300
 MAX_MOOD_LENGTH = 60
 MAX_COMMENT_LENGTH = 1000
@@ -212,6 +212,7 @@ async def lifespan(app):
 
 app = FastAPI(title="Vimmel", lifespan=lifespan)
 app.include_router(chat.router)
+app.include_router(stories.router)
 
 
 def check_extend(extend):
@@ -909,85 +910,9 @@ def live(posts: str = "", comments: str = "", after: int | None = None, profile:
             "news": [n for n in notices if after is not None and n["id"] > after and n["unread"]],
             "requests": friend_requests(user),
             "chats": chat.news(conn, user["id"], after_message),
+            "latest_story": conn.execute("SELECT MAX(id) FROM stories").fetchone()[0] or 0,
             "friend_status": friend_status(conn, user["id"], person["id"]) if person else None,
         }
-
-
-# ---------- Händelser (stories) ----------
-
-@app.get("/api/stories")
-def list_stories(feed: str = "all", user=Depends(current_user)):
-    """Händelser från det senaste dygnet, samlade per person."""
-    with db() as conn:
-        rows = conn.execute("""
-            SELECT stories.id AS story_id, stories.text, stories.image,
-                   strftime('%Y-%m-%dT%H:%M:%SZ', stories.created_at) AS created_at,
-                   EXISTS (SELECT 1 FROM story_views
-                           WHERE story_id = stories.id AND user_id = ?) AS seen,
-                   users.id, users.username, users.name, users.avatar
-            FROM stories JOIN users ON users.id = stories.user_id
-            WHERE stories.created_at > datetime('now', '-1 day')
-            ORDER BY stories.id
-        """, (user["id"],)).fetchall()
-    if feed == "friends":
-        circle = memory.circle(user["id"])
-        rows = [row for row in rows if row["id"] in circle]
-    groups = {}
-    for row in rows:
-        group = groups.setdefault(row["id"], {"user": public_user(row), "stories": []})
-        group["stories"].append({
-            "id": row["story_id"],
-            "text": row["text"],
-            "image": image_url(row["image"]),
-            "created_at": row["created_at"],
-            "seen": bool(row["seen"]),
-        })
-    # Din egen först, sedan den som lagt ut senast
-    return sorted(
-        groups.values(),
-        key=lambda g: (g["user"]["id"] == user["id"], g["stories"][-1]["created_at"], g["stories"][-1]["id"]),
-        reverse=True,
-    )
-
-
-@app.post("/api/stories", status_code=201)
-def create_story(
-    text: str = Form(""),
-    image: UploadFile | None = File(None),
-    user=Depends(current_user),
-):
-    text, filename = read_content(text, image, MAX_STORY_LENGTH, "Texten i en händelse")
-    with db() as conn:
-        story_id = conn.execute(
-            "INSERT INTO stories (user_id, text, image) VALUES (?, ?, ?)",
-            (user["id"], text, filename),
-        ).lastrowid
-    return {"id": story_id}
-
-
-@app.post("/api/stories/{story_id}/view")
-def view_story(story_id: int, user=Depends(current_user)):
-    """Kommer ihåg att du sett händelsen."""
-    with db() as conn:
-        conn.execute(
-            "INSERT OR IGNORE INTO story_views (story_id, user_id) "
-            "SELECT id, ? FROM stories WHERE id = ?",
-            (user["id"], story_id),
-        )
-    return {"ok": True}
-
-
-@app.delete("/api/stories/{story_id}")
-def delete_story(story_id: int, user=Depends(current_user)):
-    with db() as conn:
-        row = conn.execute(
-            "SELECT image FROM stories WHERE id = ? AND user_id = ?", (story_id, user["id"])
-        ).fetchone()
-        if row is None:
-            raise HTTPException(404, "Händelsen finns inte")
-        conn.execute("DELETE FROM stories WHERE id = ?", (story_id,))
-    delete_image(row["image"])
-    return {"ok": True}
 
 
 # ---------- Profil och sök ----------

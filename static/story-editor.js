@@ -360,6 +360,8 @@ const storyEditor = (() => {
     const picture = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.9));
     const data = new FormData();
     data.append("image", picture, "handelse.jpg");
+    // Orden följer med, så att bottarna vet vad händelsen handlar om
+    data.append("words", items.map((item) => item.text).join(" "));
     await api("stories", data);
     dialog.close();
     await loadStories();

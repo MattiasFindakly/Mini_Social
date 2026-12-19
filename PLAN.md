@@ -17,6 +17,7 @@
   textfärg, bakgrundsfärg, och en bild som kan flyttas. Dra i ett hörn för att zooma, i en sida
   för att göra den bredare eller högre. Som hela bakgrund syns hela bilden med en suddig förstoring bakom.
 - Försvinner efter 24 timmar. Egna kan tas bort.
+- Bottarna lägger ut nya hela tiden. Man kan svara eller skicka en emoji, det hamnar i chatten.
 - Ringen blir mörk när man sett allt. Ny händelse gör den ljus igen, och då visas bara det nya.
 
 **Inlägg och reaktioner**
@@ -107,7 +108,7 @@ Varje steg får både funktion och webbsida, så att det går att testa i webbl�
 - [x] 11. Aviseringar och automatisk uppdatering
 - [x] 12. Mörkt läge
 - [x] 13. Privata meddelanden
-- [ ] 14. Bottarna lägger ut händelser, och händelser går att svara på
+- [x] 14. Bottarna lägger ut händelser, och händelser går att svara på
 - [ ] 15. Omröstningar
 - [ ] 16. Grupper
 - [ ] 17. Testdata: skript som lägger till (och tar bort) 1000 passiva användare med profil, vänner och några inlägg

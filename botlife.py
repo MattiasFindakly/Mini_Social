@@ -368,6 +368,17 @@ PHOTO = {
     "sv": ["Vilken bild, {du}!", "Haha, den sparar jag.", "Var är det där?"],
     "en": ["love this", "okay that's a great picture {du}"],
 }
+# Någon har reagerat på deras händelse
+STORY_THANKS = {
+    "vanja": ["Äntligen någon som SER mig."], "nellie": ["Du tittade alltså. Noterat. 🙃"],
+    "majvor": ["Du såg den! Säg inget till någon. ☕"], "pim": ["Tack tack TACK {du}!! 🥹💛"],
+    "tobbe": ["Tack, {du}. Grafen kommer imorgon."], "farida": ["Tack. Men håller du med?"],
+    "rasmus": ["Jag vet."], "sture": ["Uppskattas. Det är viktigt med dokumentation."],
+    "dennis": ["Tack {du}! Känns i hela kroppen. 💪"], "agneta": ["Sylvester tackar. Han visar det inte."],
+    "gunnel": ["JASÅ DEN SYNS FÖR ALLA"], "lova": ["Aaah tack {du}! Den tog 46 försök ✨"],
+    "marco": ["Grazie, {du}. You have taste."],
+    "sv": ["Haha, tack {du}!", "Kul att du tittade, {du}."], "en": ["haha thanks {du}", "glad someone's watching {du}"],
+}
 # När ni precis har blivit vänner
 HELLO = {
     "vanja": ["Vad bra att du finns, {du}. Jag behöver verkligen en ny vän. Vill du höra varför?"],
@@ -630,7 +641,7 @@ def on_message(conn, message_id):
     # Skriver man flera meddelanden i rad blir det ett svar, på det senaste
     for row in conn.execute("SELECT id, data FROM bot_plans WHERE kind = 'message'").fetchall():
         data = json.loads(row["data"])
-        if data["bot"] == bot_id and data["user"] == user_id:
+        if data["bot"] == bot_id and data["user"] == user_id and not data.get("story"):
             conn.execute("DELETE FROM bot_plans WHERE id = ?", (row["id"],))
     name = first_name(conn, user_id)
     read = random.uniform(3, 15)
@@ -645,6 +656,8 @@ def on_message(conn, message_id):
         "SELECT text FROM messages WHERE from_id = ? AND to_id = ? ORDER BY id DESC LIMIT 8", (bot_id, user_id))]
     if message["image"] and not message["text"]:
         lines = [say(key, PHOTO, du=name)]
+    elif message["to_story"] and (message["text"] in REACTIONS or not find_topics(message["text"])):
+        lines = [say(key, STORY_THANKS, du=name)]
     else:
         # Helst något den inte sagt på länge, åtminstone inte det allra senaste
         lines = [answer_to(key, message["text"], name, CHAT, said) or answer_to(key, message["text"], name, CHAT, said[:2])]
@@ -683,11 +696,12 @@ def do_read(conn, bot, user):
                  (user, bot))
 
 
-def do_message(conn, bot, user, lines):
-    if not exists(conn, "users", user):
+def do_message(conn, bot, user, lines, story=None):
+    """story = händelsen som meddelandet är ett svar på."""
+    if not exists(conn, "users", user) or (story and not exists(conn, "stories", story)):
         return
     do_read(conn, bot, user)
-    insert(conn, "messages", from_id=bot, to_id=user, text=lines[0])
+    insert(conn, "messages", from_id=bot, to_id=user, text=lines[0], story_id=story, to_story=story is not None)
     if lines[1:]:
         plan(conn, random.uniform(6, 14), "message", bot=bot, user=user, lines=lines[1:])
 

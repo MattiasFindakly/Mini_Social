@@ -716,6 +716,7 @@ dialog h3, dialog p { margin-bottom: 0; }
 .progress span::after { content: ""; display: block; width: 0; height: 100%; background: white; }
 .progress span.done::after { width: 100%; }
 .progress span.now::after { animation: fill 5s linear forwards; }
+#viewer.paused .progress span.now::after { animation-play-state: paused; }
 @keyframes fill { to { width: 100%; } }
 .viewer-head { display: flex; align-items: center; gap: 4px; padding: 10px 12px; }
 #viewer-who { margin-right: auto; }
@@ -736,6 +737,14 @@ dialog h3, dialog p { margin-bottom: 0; }
 .viewer-body.color-1 { background: linear-gradient(160deg, #2b86c5, #7c4dff); }
 .viewer-body.color-2 { background: linear-gradient(160deg, #e8556d, #f29b38); }
 .viewer-body.color-3 { background: linear-gradient(160deg, #12877f, #3a4fb8); }
+.viewer-reply { gap: 8px; padding: 10px 12px; }
+.viewer-reply[hidden] { display: none; }
+.viewer-reply input { flex: 1; min-width: 0; background: rgb(255 255 255 / 12%); border-color: rgb(255 255 255 / 35%); color: white; }
+.viewer-reply input::placeholder { color: rgb(255 255 255 / 70%); }
+.viewer-emojis { display: flex; justify-content: space-around; }
+.viewer-emojis button { padding: 2px 8px; border: 0; border-radius: 10px; background: none; font-size: 24px; cursor: pointer; }
+.viewer-emojis button:hover { background: rgb(255 255 255 / 15%); }
+.viewer-sent { min-height: 18px; margin: 0; text-align: center; font-size: 13px; }
 .viewer-nav {
   position: absolute;
   top: 50%;

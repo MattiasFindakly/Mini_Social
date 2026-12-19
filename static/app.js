@@ -802,6 +802,8 @@ onSubmit($("#post-form"), async (data) => {
 let viewing = [0, 0]; // [person, händelse] som visas
 let viewerGroups = []; // händelserna som bläddras i visaren
 let viewerTimer;
+let viewerLeft = 0;    // så länge till ska händelsen visas
+let viewerStarted = 0;
 
 const unseen = (group) => group.stories.filter((story) => !story.seen);
 
@@ -888,14 +890,67 @@ function showStory(g, s) {
   $("#viewer-image").hidden = !story.image;
   if (story.image) $("#viewer-image").src = story.image;
   $("#viewer-text").textContent = story.text;
-  viewerTimer = setTimeout(() => showStory(g, s + 1), STORY_MS);
+  const reply = $("#viewer-reply");
+  reply.hidden = user.id === me.id;
+  reply.reset();
+  reply.elements.text.placeholder = `Svara ${user.name.split(" ")[0]}…`;
+  reply.querySelector(".error").textContent = "";
+  $("#viewer-sent").textContent = "";
+  runStory(STORY_MS);
 }
+
+function runStory(time) {
+  clearTimeout(viewerTimer);
+  viewerLeft = time;
+  viewerStarted = Date.now();
+  $("#viewer").classList.remove("paused");
+  viewerTimer = setTimeout(() => showStory(viewing[0], viewing[1] + 1), time);
+}
+
+// Händelsen står still medan man skriver ett svar
+function pauseStory() {
+  if ($("#viewer").classList.contains("paused")) return;
+  clearTimeout(viewerTimer);
+  viewerLeft = Math.max(500, viewerLeft - (Date.now() - viewerStarted));
+  $("#viewer").classList.add("paused");
+}
+
+const viewerReply = $("#viewer-reply");
+viewerReply.elements.text.addEventListener("focus", pauseStory);
+viewerReply.elements.text.addEventListener("blur", (event) => {
+  if ($("#viewer").open && !event.target.value.trim()) runStory(viewerLeft);
+});
+
+async function replyToStory(text) {
+  const story = viewerGroups[viewing[0]].stories[viewing[1]];
+  const data = new FormData();
+  data.append("text", text);
+  await api(`stories/${story.id}/reply`, data);
+  if (viewerGroups[viewing[0]]?.stories[viewing[1]] !== story) return;
+  viewerReply.reset();
+  viewerReply.elements.text.blur();
+  $("#viewer-sent").textContent = `${text.length < 5 ? `${text} ` : ""}Skickat till chatten ✓`;
+  if ($("#viewer").classList.contains("paused")) runStory(viewerLeft);
+}
+
+onSubmit(viewerReply, async () => {
+  const text = viewerReply.elements.text.value.trim();
+  if (text) await replyToStory(text);
+});
+$("#viewer-emojis").replaceChildren(...REACTIONS.map((emoji) => {
+  const send = button("", emoji, () => replyToStory(emoji).catch((e) => {
+    viewerReply.querySelector(".error").textContent = e.message;
+  }));
+  send.setAttribute("aria-label", `Skicka ${emoji}`);
+  return send;
+}));
 
 $("#viewer").addEventListener("close", () => {
   clearTimeout(viewerTimer);
   if (me) renderStories(); // ringen blir mörk när allt är sett
 });
 $("#viewer").addEventListener("keydown", (event) => {
+  if (event.target === viewerReply.elements.text) return;
   if (event.key === "ArrowLeft") showStory(viewing[0], viewing[1] - 1);
   if (event.key === "ArrowRight") showStory(viewing[0], viewing[1] + 1);
 });
@@ -953,6 +1008,7 @@ async function setFriendship(user, method) {
 let requests = [];        // obesvarade vänförfrågningar till dig
 let unread = 0;           // olästa aviseringar
 let latestNotice = null;  // id för den senaste, null tills vi frågat första gången
+let latestStory = null;   // id för den senaste händelsen
 let unreadChats = 0;      // chattar med något oläst
 let latestMessage = 0;    // id för det senaste meddelandet
 
@@ -1051,6 +1107,12 @@ function receiveNotices(live) {
   const known = new Set(requests.map((user) => user.username));
   const asking = live.requests.filter((user) => !known.has(user.username));
   if (asking.length || live.requests.length !== requests.length) renderRequests(live.requests);
+  // Någon har lagt ut en ny händelse
+  if (latestStory !== null && live.latest_story !== latestStory && !$("#viewer").open && address().page === "home") {
+    loadStories();
+  }
+  if (!$("#viewer").open) latestStory = live.latest_story;
+
   unread = live.unread;
   setUnreadChats(live.chats.unread);
 
@@ -1487,6 +1549,7 @@ function showAuth() {
   clearSearch();
   unread = 0;
   unreadChats = 0;
+  latestStory = null;
   latestNotice = null;
   latestMessage = 0;
   chat.clear();

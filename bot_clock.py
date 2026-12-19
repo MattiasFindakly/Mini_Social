@@ -1,8 +1,10 @@
 """Bottarnas klocka: hur fort det händer saker, och vad som är dags att göra."""
 import os
+import random
 import threading
 import time
 
+import bot_stories
 import botlife
 from core import db
 from memory import memory
@@ -50,6 +52,9 @@ def bot_tick(viewer):
             if not seconds or time.monotonic() - last_bot_post < seconds:
                 return
             new = botlife.new_post(conn, memory.circle(viewer["id"]), viewer)
+            if random.random() < bot_stories.CHANCE:
+                bot_stories.remove_old(conn)
+                bot_stories.new_story(conn)
         if new:
             last_bot_post = time.monotonic()
             memory.add_post(*new)

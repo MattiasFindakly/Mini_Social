@@ -271,6 +271,15 @@
         <img id="viewer-image" alt="Bild i händelsen">
         <p id="viewer-text"></p>
       </div>
+      <form id="viewer-reply" class="viewer-reply">
+        <div id="viewer-emojis" class="viewer-emojis"></div>
+        <div class="comment-row">
+          <input name="text" maxlength="500" autocomplete="off" aria-label="Svara på händelsen">
+          <button class="button">Skicka</button>
+        </div>
+        <p class="error" role="alert"></p>
+        <p id="viewer-sent" class="viewer-sent" role="status"></p>
+      </form>
       <button type="button" id="viewer-prev" class="viewer-nav" aria-label="Föregående">‹</button>
       <button type="button" id="viewer-next" class="viewer-nav" aria-label="Nästa">›</button>
     </dialog>
