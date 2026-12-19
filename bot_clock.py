@@ -4,6 +4,7 @@ import random
 import threading
 import time
 
+import bot_polls
 import bot_stories
 import botlife
 from core import db
@@ -51,7 +52,9 @@ def bot_tick(viewer):
             seconds = TEMPOS[get_tempo(conn)] * LIVE_SCALE
             if not seconds or time.monotonic() - last_bot_post < seconds:
                 return
-            new = botlife.new_post(conn, memory.circle(viewer["id"]), viewer)
+            friends = memory.circle(viewer["id"])
+            new = bot_polls.new_poll(conn, friends, viewer) if random.random() < bot_polls.CHANCE else None
+            new = new or botlife.new_post(conn, friends, viewer)
             if random.random() < bot_stories.CHANCE:
                 bot_stories.remove_old(conn)
                 bot_stories.new_story(conn)

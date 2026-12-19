@@ -88,10 +88,15 @@
               <button type="button" class="remove-image" aria-label="Ta bort bilden">✕</button>
             </div>
             <input type="file" name="image" accept="image/jpeg,image/png,image/gif,image/webp" hidden>
+            <div id="poll-editor" class="poll-editor" hidden>
+              <div id="poll-options"></div>
+              <button type="button" id="poll-more" class="link">+ Lägg till svar</button>
+            </div>
             <p class="error" role="alert"></p>
             <div class="actions">
               <button type="button" class="button secondary pick-image">📷 Bild</button>
-              <label class="inline">🧩 Det här får byggas på av:
+              <button type="button" id="poll-toggle" class="button secondary" aria-expanded="false">📊 Omröstning</button>
+              <label class="inline">🧩 Bygg vidare:
                 <select name="extend">
                   <option value="none">Ingen</option>
                   <option value="friends">Vänner</option>

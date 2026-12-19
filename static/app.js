@@ -193,6 +193,60 @@ onSubmit($("#edit-form"), async (data) => {
 
 // ---------- Reaktioner och kommentarer ----------
 
+// Omröstningen i ett inlägg. Resultatet syns alltid, och man kan byta röst.
+function pollBox(post) {
+  const box = el("div", "poll");
+
+  function draw() {
+    const focused = [...box.children].indexOf(document.activeElement);
+    const { options, total, mine } = post.poll;
+    const most = Math.max(...options.map((option) => option.votes));
+    box.replaceChildren(...options.map((option) => {
+      const percent = total ? Math.round((100 * option.votes) / total) : 0;
+      const row = button("poll-option", undefined, () => vote(mine === option.id ? null : option.id));
+      row.classList.toggle("mine", mine === option.id);
+      row.classList.toggle("leading", option.votes > 0 && option.votes === most);
+      row.setAttribute("aria-pressed", mine === option.id);
+      const fill = el("span", "poll-fill");
+      fill.style.width = `${percent}%`;
+      const faces = el("span", "faces");
+      faces.append(...option.people.slice(0, 3).map((user) => avatar(user, "tiny")));
+      row.append(fill, el("span", "poll-text", (mine === option.id ? "✓ " : "") + option.text), faces,
+        el("span", "poll-percent", `${percent} %`));
+      if (option.people.length) {
+        const who = el("span", "who poll-who");
+        who.append(...option.people.slice(0, 8).map((user) => {
+          const line = el("span", "reactor");
+          line.append(avatar(user, "small"), el("span", "reactor-name", user.id === me.id ? "Du" : user.name));
+          return line;
+        }));
+        const others = option.votes - Math.min(8, option.people.length);
+        if (others) who.append(el("span", "muted small", `och ${others} till`));
+        row.append(who);
+      }
+      return row;
+    }), el("div", "muted small", total === 1 ? "1 röst" : `${total} röster`));
+    if (focused >= 0) box.children[focused]?.focus();
+  }
+
+  async function vote(option) {
+    try {
+      post.poll = await api(`posts/${post.id}/vote`, { option }, "PUT");
+      draw();
+    } catch (e) {
+      alert(e.message);
+    }
+  }
+
+  box.sync = (fresh) => {
+    if (!fresh || JSON.stringify(fresh) === JSON.stringify(post.poll)) return;
+    post.poll = fresh;
+    draw();
+  };
+  draw();
+  return box;
+}
+
 // På inlägg syns alla emojis. På kommentarer (compact) bara de som använts, tills man trycker Reagera.
 function reactionBar(url, reactions, compact) {
   const bar = el("div", "reactions");
@@ -674,6 +728,8 @@ function postCard(post) {
     image.alt = "Bild i inlägget";
     original.append(image);
   }
+  const poll = post.poll && pollBox(post);
+  if (poll) original.append(poll);
   if (mine) original.append(extendRow(post));
   card.append(additions, original);
 
@@ -703,6 +759,7 @@ function postCard(post) {
     const differs = (a, b) => JSON.stringify(a) !== JSON.stringify(b);
     if (differs(fresh.reactions.friends, post.reactions.friends)) drawFriends(fresh.reactions.friends);
     bar.sync(fresh.reactions);
+    poll?.sync(fresh.poll);
     const newAdditions = differs(fresh.additions, post.additions);
     post.reactions = fresh.reactions;
     post.additions = fresh.additions;
@@ -788,6 +845,48 @@ $("#tempo").addEventListener("change", async (event) => {
     alert(e.message);
   }
 });
+
+// Omröstning i ett nytt inlägg: två svar från början, högst fem
+function addPollOption() {
+  const row = el("div", "poll-edit-row");
+  const input = el("input");
+  input.name = "options";
+  input.maxLength = 80;
+  input.autocomplete = "off";
+  const remove = button("icon-button", "✕", () => {
+    row.remove();
+    labelPollOptions();
+  });
+  remove.setAttribute("aria-label", "Ta bort svaret");
+  row.append(input, remove);
+  $("#poll-options").append(row);
+  labelPollOptions();
+  return input;
+}
+
+function labelPollOptions() {
+  const rows = [...$("#poll-options").children];
+  rows.forEach((row, i) => {
+    row.querySelector("input").placeholder = `Svar ${i + 1}`;
+    row.querySelector("input").setAttribute("aria-label", `Svar ${i + 1}`);
+    row.querySelector("button").hidden = rows.length <= 2;
+  });
+  $("#poll-more").hidden = rows.length >= 5;
+}
+
+function showPollEditor(open) {
+  $("#poll-options").replaceChildren();
+  $("#poll-editor").hidden = !open;
+  $("#poll-toggle").setAttribute("aria-expanded", open);
+  $("#post-form textarea").placeholder = open ? "Vad vill du fråga?" : `Vad händer, ${me?.name ?? ""}?`;
+  if (open) [addPollOption(), addPollOption()][0].focus();
+}
+$("#poll-toggle").addEventListener("click", () => showPollEditor($("#poll-editor").hidden));
+$("#poll-more").addEventListener("click", () => addPollOption().focus());
+$("#poll-options").addEventListener("keydown", (event) => {
+  if (event.key === "Enter") event.preventDefault(); // publicera inte mitt i
+});
+$("#post-form").addEventListener("reset", () => showPollEditor(false));
 
 setupImagePicker($("#post-form"));
 onSubmit($("#post-form"), async (data) => {

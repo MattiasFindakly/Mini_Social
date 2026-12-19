@@ -2,6 +2,7 @@ import re
 import secrets
 import sqlite3
 from contextlib import asynccontextmanager
+from typing import Annotated
 
 from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError
@@ -10,9 +11,11 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+import bot_polls
 import botlife
 import bots
 import chat
+import polls
 import stories
 from bot_clock import TEMPOS, bot_tick, get_tempo, run_bot_plans, tick_lock
 from core import (BASE, COOKIE, REACTIONS, SESSION_DAYS, UPLOADS, add_column, clean_name, clean_text, current_user,
@@ -199,6 +202,7 @@ def init_db():
         conn.execute("CREATE INDEX IF NOT EXISTS posts_time ON posts(created_at, id)")
         conn.executescript(NOTIFICATIONS_SQL)
         conn.executescript(chat.CHAT_SQL)
+        conn.executescript(polls.POLL_SQL)
 
 
 @asynccontextmanager
@@ -212,6 +216,7 @@ async def lifespan(app):
 
 app = FastAPI(title="Vimmel", lifespan=lifespan)
 app.include_router(chat.router)
+app.include_router(polls.router)
 app.include_router(stories.router)
 
 
@@ -489,6 +494,7 @@ def posts_to_dicts(conn, rows, viewer_id):
     ids = [row["post_id"] for row in rows]
     reactions = reaction_summaries(conn, "post", ids, viewer_id)
     additions = additions_for(conn, ids)
+    votes = polls.polls_for(conn, ids, viewer_id)
     friend_ids = {row["id"] for row in friends_of(conn, viewer_id)}
     return [{
         "id": row["post_id"],
@@ -502,6 +508,7 @@ def posts_to_dicts(conn, rows, viewer_id):
         "can_extend": may_extend(row["id"], row["extend"], viewer_id, friend_ids),
         "edited": row["edited_at"] is not None,
         "additions": additions[row["post_id"]],
+        "poll": votes.get(row["post_id"]),
     } for row in rows]
 
 
@@ -603,9 +610,11 @@ def create_post(
     text: str = Form(""),
     image: UploadFile | None = File(None),
     extend: str = Form("none"),
+    options: Annotated[list[str], Form()] = [],  # svaren, om det är en omröstning
     user=Depends(current_user),
 ):
     check_extend(extend)
+    options = polls.clean_options(options, text)
     text, filename = read_content(text, image, MAX_POST_LENGTH, "Inlägget")
     with db() as conn:
         post_id = conn.execute(
@@ -613,6 +622,9 @@ def create_post(
             (user["id"], text, filename, extend),
         ).lastrowid
         botlife.on_post(conn, post_id, memory.circle(user["id"]))
+        if options:
+            polls.add_options(conn, post_id, options)
+            bot_polls.on_poll(conn, post_id, memory.circle(user["id"]))
         row = conn.execute(POSTS_SQL + "WHERE posts.id = ?", (post_id,)).fetchone()
         result = posts_to_dicts(conn, [row], user["id"])[0]
     memory.add_post(user["id"], post_id)

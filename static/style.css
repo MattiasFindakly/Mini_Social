@@ -155,6 +155,8 @@ legend { font-size: 14px; font-weight: 600; padding: 0; margin-bottom: 8px; }
 .error { color: var(--fel); margin: 0; font-size: 14px; }
 .error:empty { display: none; }
 .actions { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+#post-form .actions { flex-wrap: wrap; white-space: nowrap; }
+#post-form .secondary { padding-inline: 12px; }
 label.inline { flex-direction: row; align-items: center; gap: 8px; color: var(--gra); }
 select {
   padding: 8px 10px;
@@ -292,6 +294,37 @@ label.chip { cursor: pointer; }
 /* Reaktioner och kommentarer */
 .post-actions { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-top: 16px; }
 .reactions { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+
+/* Omröstningar */
+.poll { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; }
+.poll-option {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 42px;
+  padding: 8px 14px;
+  background: none;
+  border: 1px solid var(--kant);
+  border-radius: 12px;
+  font: inherit;
+  text-align: left;
+  color: var(--text);
+  cursor: pointer;
+}
+.poll-option:hover, .poll-option.mine { border-color: var(--lila); }
+.poll-option > :not(.poll-fill) { z-index: 1; }
+.poll-fill { position: absolute; inset: 0 auto 0 0; background: var(--lila-ljus); border-radius: 11px; transition: width 0.4s; }
+.poll-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.poll-option.leading .poll-text, .poll-option.mine .poll-text { font-weight: 600; }
+.poll-percent { min-width: 44px; text-align: right; font-size: 14px; }
+.poll-option .poll-who { display: none; left: auto; right: 0; z-index: 5; max-height: none; pointer-events: none; }
+.poll-option:hover .poll-who, .poll-option:focus-visible .poll-who { display: block; }
+.poll-editor { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.poll-editor[hidden] { display: none; }
+#poll-options { display: flex; flex-direction: column; gap: 8px; width: 100%; }
+.poll-edit-row { display: flex; align-items: center; gap: 6px; }
+.poll-edit-row input { flex: 1; min-width: 0; }
 
 /* Vilka som reagerat */
 .friend-reactions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 14px; font-size: 13px; color: var(--gra); }
