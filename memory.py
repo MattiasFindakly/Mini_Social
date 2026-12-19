@@ -23,6 +23,8 @@ class Memory:
         self.posts = defaultdict(list)   # person -> egna inlägg som (tid, id), äldst först
         self.interests = {}              # person -> intressen
         self.members = defaultdict(set)  # intresse -> personer
+        self.groups = defaultdict(set)       # person -> grupper
+        self.group_posts = defaultdict(list)  # grupp -> inlägg som (tid, id), äldst först
 
     def load(self):
         with db() as conn, self.lock:
@@ -30,23 +32,43 @@ class Memory:
             self.posts.clear()
             self.interests.clear()
             self.members.clear()
+            self.groups.clear()
+            self.group_posts.clear()
             for row in conn.execute("SELECT id, interests FROM users"):
                 self._set_interests(row["id"], row["interests"])
             for row in conn.execute("SELECT from_id, to_id FROM friendships WHERE accepted"):
                 self.friends[row["from_id"]].add(row["to_id"])
                 self.friends[row["to_id"]].add(row["from_id"])
-            for row in conn.execute("SELECT id, user_id, created_at FROM posts ORDER BY created_at, id"):
-                self.posts[row["user_id"]].append((row["created_at"], row["id"]))
+            for row in conn.execute("SELECT group_id, user_id FROM group_members WHERE accepted"):
+                self.groups[row["user_id"]].add(row["group_id"])
+            for row in conn.execute("SELECT id, user_id, group_id, created_at FROM posts ORDER BY created_at, id"):
+                self._list_for(row["user_id"], row["group_id"]).append((row["created_at"], row["id"]))
+
+    def _list_for(self, user_id, group_id):
+        """Listan ett inlägg hör hemma i: gruppens, eller personens egen."""
+        return self.group_posts[group_id] if group_id else self.posts[user_id]
 
     def add_post(self, user_id, post_id):
         with self.lock, db() as conn:
-            row = conn.execute("SELECT created_at FROM posts WHERE id = ?", (post_id,)).fetchone()
+            row = conn.execute("SELECT created_at, group_id FROM posts WHERE id = ?", (post_id,)).fetchone()
             if row:
-                insort(self.posts[user_id], (row["created_at"], post_id))
+                insort(self._list_for(user_id, row["group_id"]), (row["created_at"], post_id))
 
-    def remove_post(self, user_id, post_id):
+    def remove_post(self, user_id, group_id, post_id):
         with self.lock:
-            self.posts[user_id] = [post for post in self.posts[user_id] if post[1] != post_id]
+            posts = self._list_for(user_id, group_id)
+            posts[:] = [post for post in posts if post[1] != post_id]
+
+    def sync_groups(self, user_id):
+        with self.lock, db() as conn:
+            self.groups[user_id] = {row["group_id"] for row in conn.execute(
+                "SELECT group_id FROM group_members WHERE user_id = ? AND accepted", (user_id,))}
+
+    def remove_group(self, group_id):
+        with self.lock:
+            self.group_posts.pop(group_id, None)
+            for groups in self.groups.values():
+                groups.discard(group_id)
 
     def sync_friends(self, a, b):
         """Läser av databasen, så att minnet blir rätt även om två ändringar sker samtidigt."""
@@ -88,11 +110,13 @@ class Memory:
             return {user_id, *self.friends.get(user_id, ())}
 
     def feed(self, user_id, before, limit):
-        """Id för de nyaste inläggen från dig och dina vänner. before = (tid, id)."""
+        """Id för de nyaste inläggen från dig, dina vänner och dina grupper. before = (tid, id)."""
         people = self.circle(user_id)
         with self.lock:
             # Varje persons lista är redan sorterad, så de behöver bara flätas ihop
-            newest_first = heapq.merge(*(reversed(self.posts.get(p, [])) for p in people), reverse=True)
+            lists = [self.posts.get(p, []) for p in people]
+            lists += [self.group_posts.get(g, []) for g in self.groups.get(user_id, ())]
+            newest_first = heapq.merge(*map(reversed, lists), reverse=True)
             if before:
                 newest_first = (post for post in newest_first if post < before)
             return [post_id for _, post_id in islice(newest_first, limit)]

@@ -2,7 +2,7 @@
 import random
 
 import botlife
-from botlife import find_topics, first_name, pick, plan
+from botlife import find_topics, first_name, pick, plan, who_can_see
 from bots import ENABLED, ENGLISH, LOUD, WORDS, writers
 from polls import add_options, set_vote
 
@@ -105,7 +105,7 @@ def on_poll(conn, post_id, friends):
     options = conn.execute("SELECT id, text FROM poll_options WHERE post_id = ? ORDER BY id", (post_id,)).fetchall()
     favourite = {option["id"]: random.uniform(1, 5) for option in options}  # något svar blir populärare
     name = first_name(conn, owner)
-    people = [w for w in writers(conn) if w[0] != owner]
+    people = [w for w in who_can_see(conn, post_id) if w[0] != owner]
     talkers = 0
     for bot_id, key in pick(people, random.randint(8, 17), lambda w: 3 if w[0] in friends else 1):
         own = lambda option: 4 if any(key in lines for lines in find_topics(option["text"])) else 1

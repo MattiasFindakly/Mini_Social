@@ -2,7 +2,7 @@
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
-from core import clean_text, current_user, db, public_user, require_row
+from core import clean_text, current_user, db, public_user, require_post
 from memory import memory
 
 MAX_OPTIONS = 5
@@ -87,7 +87,7 @@ class Vote(BaseModel):
 @router.put("/{post_id}/vote")
 def vote(post_id: int, data: Vote, user=Depends(current_user)):
     with db() as conn:
-        require_row(conn, "posts", post_id, "Inlägget finns inte längre")
+        require_post(conn, post_id, user["id"])
         if data.option is not None and not conn.execute(
                 "SELECT 1 FROM poll_options WHERE id = ? AND post_id = ?", (data.option, post_id)).fetchone():
             raise HTTPException(400, "Svaret finns inte")

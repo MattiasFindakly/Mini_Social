@@ -546,6 +546,45 @@ label.chip { cursor: pointer; }
 }
 .friendship a.button { margin-top: 0; }
 
+/* Grupper */
+.groups-tabs { margin-top: 0; }
+.group-tools { display: flex; gap: 10px; margin-top: 16px; }
+.group-tools input { flex: 1; min-width: 0; background: var(--kort); }
+.group-section { margin-top: 16px; }
+.group-section h3 { margin: 0 0 8px; }
+.group-row { display: flex; align-items: center; gap: 12px; padding: 10px 0; }
+.group-row + .group-row { border-top: 1px solid var(--kant); }
+.group-link { display: flex; align-items: center; gap: 14px; flex: 1; min-width: 0; }
+.group-link:hover strong { text-decoration: underline; }
+.group-row-text { min-width: 0; overflow-wrap: anywhere; }
+.group-description { margin-top: 2px; }
+.group-icon {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+  background: var(--lila-ljus);
+  font-size: 24px;
+}
+.group-icon.big { width: 84px; height: 84px; border-radius: 22px; font-size: 44px; }
+.small-button { padding: 7px 12px; font-size: 14px; white-space: nowrap; }
+.group-head { display: flex; flex-wrap: wrap; gap: 20px; }
+.group-head-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.group-head h2 { margin: 0; }
+.group-head .post-text { margin: 8px 0 14px; }
+.group-people { width: 100%; padding-top: 14px; border-top: 1px solid var(--kant); }
+.group-people summary { cursor: pointer; font-size: 14px; font-weight: 600; color: var(--gra); }
+#group-people { max-height: 320px; overflow-y: auto; }
+.member-row { display: flex; align-items: center; gap: 8px; padding: 6px 0; }
+.member-row > :first-child { flex: 1; min-width: 0; }
+.post-group { display: inline-block; margin-bottom: 10px; padding: 3px 10px; border-radius: 999px; background: var(--lila-ljus); color: var(--lila-mork); font-size: 13px; font-weight: 600; }
+.post-group:hover { text-decoration: underline; }
+#group-posts .post-group { display: none; }
+#group-form-slot { margin-top: 16px; }
+#group-form input[type="checkbox"] { width: auto; }
+
 /* Aviseringar */
 #notice-list { margin: 12px -8px 0; }
 .notice {

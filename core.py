@@ -151,6 +151,25 @@ def edit_content(conn, table, row, text, image, remove_image, max_length, what):
     return row["image"] if filename != row["image"] else None
 
 
+# ---------- Vem som får se ett inlägg ----------
+
+MY_GROUPS = "(SELECT group_id FROM group_members WHERE user_id = ? AND accepted)"
+
+
+def is_member(conn, group_id, user_id):
+    return conn.execute("SELECT 1 FROM group_members WHERE group_id = ? AND user_id = ? AND accepted",
+                        (group_id, user_id)).fetchone() is not None
+
+
+def require_post(conn, post_id, user_id):
+    """Inlägget, om du får se det."""
+    post = conn.execute("SELECT posts.*, user_groups.private FROM posts "
+                        "LEFT JOIN user_groups ON user_groups.id = posts.group_id WHERE posts.id = ?", (post_id,)).fetchone()
+    if post is None or (post["private"] and not is_member(conn, post["group_id"], user_id)):
+        raise HTTPException(404, "Inlägget finns inte längre")
+    return post
+
+
 # ---------- Inloggad användare och vänner ----------
 
 def current_user(token: str | None = Cookie(None, alias=COOKIE)):

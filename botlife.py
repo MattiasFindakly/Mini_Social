@@ -519,13 +519,23 @@ def choose_emoji(text):
     return random.choices(REACTIONS, [4, 0, 1, 6, 0] if sad else [5, 3, 2, 1, 3])[0]
 
 
+def who_can_see(conn, post_id):
+    """Bottarna som är med där inlägget ligger: alla, eller bara gruppens medlemmar."""
+    group = conn.execute("SELECT group_id FROM posts WHERE id = ?", (post_id,)).fetchone()["group_id"]
+    if not group:
+        return writers(conn)
+    members = {row["user_id"] for row in
+               conn.execute("SELECT user_id FROM group_members WHERE group_id = ? AND accepted", (group,))}
+    return [w for w in writers(conn) if w[0] in members]
+
+
 def on_post(conn, post_id, friends, mine=True):
     """Ett nytt inlägg: planera vilka som reagerar och kommenterar. mine = skrivet av en människa."""
     if not ENABLED:
         return
     post = conn.execute("SELECT user_id, text FROM posts WHERE id = ?", (post_id,)).fetchone()
     sulking = angry_at(conn, post["user_id"])
-    people = [w for w in writers(conn) if w[0] != post["user_id"] and w[0] not in sulking]
+    people = [w for w in who_can_see(conn, post_id) if w[0] != post["user_id"] and w[0] not in sulking]
     close = lambda w: 4 if w[0] in friends else 1
     for i, (bot_id, _) in enumerate(pick(people, random.randint(5, 12) if mine else random.randint(2, 7), close)):
         wait = random.uniform(3, 8) if i == 0 else random.triangular(8, 240, 30)
@@ -546,8 +556,10 @@ def on_post(conn, post_id, friends, mine=True):
 
 def quarrel(conn, people, target, name):
     """En annan bot lägger sig i det target skrev, och ibland biter target tillbaka."""
-    other_id, other = random.choices([w for w in people if w != target],
-                                     [3 if w[1] in LOUD else 1 for w in people if w != target])[0]
+    others = [w for w in people if w != target]
+    if not others:
+        return []
+    other_id, other = random.choices(others, [3 if w[1] in LOUD else 1 for w in others])[0]
     lines = [[other_id, say(other, BUTT_IN, du=name, den=first_name(conn, target[0]))]]
     if random.random() < 0.5:
         lines.append([target[0], say(target[1], COMEBACK, den=first_name(conn, other_id))])
@@ -579,7 +591,7 @@ def on_comment(conn, comment_id, friends):
         return
     comment = conn.execute("SELECT * FROM comments WHERE id = ?", (comment_id,)).fetchone()
     owner = conn.execute("SELECT user_id FROM posts WHERE id = ?", (comment["post_id"],)).fetchone()["user_id"]
-    people = writers(conn)
+    people = who_can_see(conn, comment["post_id"])
     by_id = dict(people)
     sulking = angry_at(conn, comment["user_id"])
     target = spoken_to(conn, comment, by_id)
@@ -683,8 +695,8 @@ def whisper(conn, friends, viewer):
     if not close:
         return
     bot_id, _ = random.choice(close)
-    post = conn.execute("SELECT text FROM posts WHERE user_id = ? AND text != '' AND created_at > datetime('now', '-2 hours') "
-                        "ORDER BY id DESC LIMIT 1", (viewer["id"],)).fetchone()
+    post = conn.execute("SELECT text FROM posts WHERE user_id = ? AND text != '' AND group_id IS NULL "
+                        "AND created_at > datetime('now', '-2 hours') ORDER BY id DESC LIMIT 1", (viewer["id"],)).fetchone()
     if post and random.random() < 0.5:
         write_first(conn, bot_id, viewer["id"], ABOUT_POST, random.uniform(5, 30), citat=quote(post["text"]))
     else:
@@ -895,11 +907,11 @@ def gossip(conn, friends, viewer):
     who = random.choice(tellers)
 
     facts = []
-    for row in conn.execute("SELECT text FROM posts WHERE user_id = ? AND text != '' "
+    for row in conn.execute("SELECT text FROM posts WHERE user_id = ? AND text != '' AND group_id IS NULL "
                             "AND created_at > datetime('now', '-1 day') ORDER BY id DESC LIMIT 3", (me,)):
         facts.append(("post", {"citat": quote(row["text"])}))
     for row in conn.execute("SELECT c.text, p.user_id FROM comments c JOIN posts p ON p.id = c.post_id "
-                            "WHERE c.user_id = ? AND c.parent_id IS NULL AND p.user_id NOT IN (?, ?) AND c.text != '' "
+                            "WHERE c.user_id = ? AND c.parent_id IS NULL AND p.group_id IS NULL AND p.user_id NOT IN (?, ?) AND c.text != '' "
                             "AND c.created_at > datetime('now', '-1 day') ORDER BY c.id DESC LIMIT 3", (me, me, who)):
         facts.append(("comment", {"citat": quote(row["text"]), "den": first_name(conn, row["user_id"])}))
     for row in conn.execute("SELECT from_id + to_id - :me AS other FROM friendships WHERE accepted "
@@ -928,7 +940,7 @@ def sulk(conn, friends, viewer):
         return None  # högst en i taget, och bara om man har några vänner kvar
     bot_id, key = random.choice(sulkers)
     ignored = conn.execute("SELECT NOT EXISTS (SELECT 1 FROM post_reactions WHERE post_id = posts.id AND user_id = ?) "
-                           "AS ignored FROM posts WHERE user_id = ? ORDER BY id DESC LIMIT 1", (me, bot_id)).fetchone()
+                           "AS ignored FROM posts WHERE user_id = ? AND group_id IS NULL ORDER BY id DESC LIMIT 1", (me, bot_id)).fetchone()
     text = say(key, IGNORED if ignored and ignored["ignored"] and random.random() < 0.6 else ANGRY, du=name)
     lines = [[ids["majvor"], f"Oj. Vad har {name} gjort NU? 👀"]] if "majvor" in ids else []
     new = play(conn, friends, bot_id, text, lines)

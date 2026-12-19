@@ -4,6 +4,7 @@ import random
 import threading
 import time
 
+import bot_groups
 import bot_polls
 import bot_stories
 import botlife
@@ -38,8 +39,11 @@ def run_bot_plans():
         with db() as conn:
             rate = speed(conn)
             pairs = botlife.run_plans(conn, passed * rate) if rate else []
-        for pair in pairs:
-            memory.sync_friends(*pair)
+        for a, b in pairs:
+            if a == "group":
+                memory.sync_groups(b)
+            else:
+                memory.sync_friends(a, b)
 
 
 def bot_tick(viewer):
@@ -58,6 +62,9 @@ def bot_tick(viewer):
             if random.random() < bot_stories.CHANCE:
                 bot_stories.remove_old(conn)
                 bot_stories.new_story(conn)
+            extra = bot_groups.new_post(conn, friends, viewer) if random.random() < bot_groups.CHANCE else None
+        if extra:
+            memory.add_post(*extra)
         if new:
             last_bot_post = time.monotonic()
             memory.add_post(*new)

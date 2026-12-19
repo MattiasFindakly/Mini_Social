@@ -110,5 +110,5 @@ Varje steg får både funktion och webbsida, så att det går att testa i webbl�
 - [x] 13. Privata meddelanden
 - [x] 14. Bottarna lägger ut händelser, och händelser går att svara på
 - [x] 15. Omröstningar
-- [ ] 16. Grupper
+- [x] 16. Grupper
 - [ ] 17. Testdata: skript som lägger till (och tar bort) 1000 passiva användare med profil, vänner och några inlägg

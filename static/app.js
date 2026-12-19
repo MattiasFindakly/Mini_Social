@@ -649,6 +649,7 @@ function autoLoad(marker, load) {
 function updateEmptyTexts() {
   $("#no-posts").hidden = $("#posts").childElementCount > 0;
   $("#no-profile-posts").hidden = $("#profile-posts").childElementCount > 0;
+  $("#no-group-posts").hidden = $("#group-posts").childElementCount > 0 || !groups.current?.can_see;
 }
 
 // Valet direkt på det egna inlägget, sparas så fort man ändrar det
@@ -694,6 +695,11 @@ function postCard(post) {
   drawAdditions();
   const original = el("div", "original");
 
+  if (post.group) {
+    const link = el("a", "post-group", `${post.group.icon} ${post.group.name}${post.group.private ? " 🔒" : ""}`);
+    link.href = `#/g/${post.group.id}`;
+    original.append(link);
+  }
   const head = el("div", "post-head");
   let subtitle = `@${post.user.username} · ${timeAgo(post.created_at)}`;
   if (post.edited) subtitle += " · ändrat";
@@ -710,6 +716,9 @@ function postCard(post) {
       onSaved: (updated) => cardsOf(post.id).forEach((copy) => copy.replaceWith(postCard(updated))),
     }));
     edit.setAttribute("aria-label", "Ändra inlägget");
+    head.append(edit);
+  }
+  if (post.can_delete) { // även den som startat gruppen får ta bort
     const remove = button("icon-button delete", "🗑", async () => {
       const question = "Ta bort inlägget? Kommentarer och tillägg försvinner också.";
       if (!(await confirmDelete(question, `posts/${post.id}`))) return;
@@ -718,7 +727,7 @@ function postCard(post) {
       updateEmptyTexts();
     });
     remove.setAttribute("aria-label", "Ta bort inlägget");
-    head.append(edit, remove);
+    head.append(remove);
   }
   original.append(head);
   if (post.text) original.append(el("p", "post-text", post.text));
@@ -784,10 +793,13 @@ autoLoad($("#more-posts"), () => fillFeed(true));
 
 // Nya inlägg dyker upp av sig själva överst
 async function pollFeed() {
-  const list = $("#posts");
+  const inGroup = address().page === "group";
+  if (inGroup && !(await groups.poll())) return;
+  const list = inGroup ? $("#group-posts") : $("#posts");
+  const query = inGroup ? `group=${groups.current.id}` : `feed=${feedName()}`;
   const current = view;
   const first = list.querySelector(".post");
-  const posts = await api(`updates?feed=${feedName()}&after=${first?.dataset.id || 0}`);
+  const posts = await api(`updates?${query}&after=${first?.dataset.id || 0}`);
   if (current === view && (!first || first.isConnected)) {
     const shown = new Set([...list.querySelectorAll(".post")].map((card) => Number(card.dataset.id)));
     list.prepend(...posts.filter((post) => !shown.has(post.id)).map(postCard));
@@ -828,7 +840,7 @@ async function pollLive() {
 async function poll() {
   if (me && !document.hidden) {
     try {
-      if (address().page === "home") await pollFeed();
+      if (["home", "group"].includes(address().page)) await pollFeed();
       if (me) await pollLive();
     } catch {
       // nytt försök om en stund
@@ -878,8 +890,25 @@ function showPollEditor(open) {
   $("#poll-options").replaceChildren();
   $("#poll-editor").hidden = !open;
   $("#poll-toggle").setAttribute("aria-expanded", open);
-  $("#post-form textarea").placeholder = open ? "Vad vill du fråga?" : `Vad händer, ${me?.name ?? ""}?`;
+  labelPostForm();
   if (open) [addPollOption(), addPollOption()][0].focus();
+}
+function labelPostForm() {
+  const group = address().page === "group";
+  $("#post-form textarea").placeholder = !$("#poll-editor").hidden ? "Vad vill du fråga?"
+    : group ? "Skriv något till gruppen" : `Vad händer, ${me?.name ?? ""}?`;
+}
+
+// Samma ruta används på startsidan och i grupperna. Ett utkast följer inte med till ett annat ställe.
+function movePostForm(place) {
+  const postForm = $("#post-form");
+  if ((postForm.dataset.place ?? "home") !== place) {
+    postForm.reset();
+    postForm.dataset.place = place;
+    if (place === "home") $("#home .feed-tabs").before(postForm);
+    else $("#group-form-slot").append(postForm);
+  }
+  labelPostForm();
 }
 $("#poll-toggle").addEventListener("click", () => showPollEditor($("#poll-editor").hidden));
 $("#poll-more").addEventListener("click", () => addPollOption().focus());
@@ -890,9 +919,11 @@ $("#post-form").addEventListener("reset", () => showPollEditor(false));
 
 setupImagePicker($("#post-form"));
 onSubmit($("#post-form"), async (data) => {
+  const group = address().page === "group" ? groups.current : null;
+  if (group) data.append("group", group.id);
   const post = await api("posts", data);
   $("#post-form").reset();
-  $("#posts").prepend(postCard(post));
+  $(group ? "#group-posts" : "#posts").prepend(postCard(post));
   updateEmptyTexts();
 });
 
@@ -1164,6 +1195,8 @@ function noticeAction(notice) {
     case "comment": return "kommenterade ditt inlägg";
     case "reply": return "svarade dig";
     case "addition": return "byggde vidare på ditt inlägg";
+    case "group_request": return `vill gå med i ${notice.group.name}`;
+    case "group_ok": return `släppte in dig i ${notice.group.name}`;
     default: return "sa ja till din vänförfrågan";
   }
 }
@@ -1171,6 +1204,7 @@ function noticeAction(notice) {
 function openNotice(notice) {
   closeDrawer();
   if (notice.kind === "friend") location.hash = profileUrl(notice.users[0]);
+  else if (notice.group) location.hash = `#/g/${notice.group.id}`;
   else openPost(notice.post_id, notice.comment_id);
 }
 
@@ -1566,12 +1600,16 @@ showTheme(document.documentElement.dataset.theme);
 // ---------- Sidbyten och in-/utloggning ----------
 
 // Adressen bestämmer vad som visas:
-// #/ vänners flöde, #/upptack allas, #/u/namn en profil, #/u/namn/gillade gillade, #/m chattar, #/m/namn en chatt
+// #/ vänners flöde, #/upptack allas, #/u/namn en profil, #/u/namn/gillade gillade, #/m chattar, #/m/namn en chatt,
+// #/grupper alla grupper, #/g/5 en grupp
 function address() {
   const profileMatch = location.hash.match(/^#\/u\/([a-z0-9_.]+)(\/gillade)?$/);
   const chatMatch = location.hash.match(/^#\/m(?:\/([a-z0-9_.]+))?$/);
+  const groupMatch = location.hash.match(/^#\/g\/(\d{1,15})$/);
   return {
-    page: profileMatch ? "profile" : chatMatch ? "chat" : "home",
+    page: profileMatch ? "profile" : chatMatch ? "chat" : groupMatch ? "group"
+      : location.hash === "#/grupper" ? "groups" : "home",
+    group: groupMatch?.[1],
     username: profileMatch?.[1],
     likes: Boolean(profileMatch?.[2]),
     explore: location.hash === "#/upptack",
@@ -1581,11 +1619,15 @@ function address() {
 
 // Hämtar om det som visas, utan att stänga rutor och flikar
 function refresh() {
-  const { page, username, chatWith } = address();
+  const { page, username, chatWith, group } = address();
   if (page === "profile") {
     loadProfile(username);
   } else if (page === "chat") {
     chat.show(chatWith);
+  } else if (page === "groups") {
+    groups.showList();
+  } else if (page === "group") {
+    groups.show(group);
   } else {
     loadStories();
     loadPosts();
@@ -1604,6 +1646,13 @@ function route() {
   loadSuggestions();
   $("#more-profile-posts").hidden = true;
   $("#home").hidden = page !== "home";
+  $("#groups").hidden = page !== "groups";
+  $("#group").hidden = true; // visas när den är hämtad
+  $("#group-error").hidden = true;
+  $("#group-posts").replaceChildren();
+  $("#group-members").open = false;
+  if (page === "home") movePostForm("home");
+  if (page === "group") movePostForm(`group ${address().group}`);
   $("#profile-error").hidden = true;
   if (page !== "profile") $("#profile").hidden = true;
   if (page === "home") {
@@ -1611,7 +1660,7 @@ function route() {
     $("#tab-explore").classList.toggle("active", explore);
     $("#no-posts").textContent = explore
       ? "Inga inlägg än. Skriv det första!"
-      : "Här visas inlägg från dig och dina vänner. Hitta folk under Upptäck.";
+      : "Här visas inlägg från dig, dina vänner och dina grupper. Hitta folk under Upptäck.";
     $("#no-posts").hidden = true;
     $("#more-posts").hidden = true;
     $("#posts").replaceChildren();
@@ -1625,7 +1674,7 @@ function setMe(user) {
   $("#me-link").href = profileUrl(user);
   $("#me-avatar").replaceChildren(avatar(user));
   $("#me-name").textContent = user.name;
-  $("#post-form textarea").placeholder = `Vad händer, ${user.name}?`;
+  labelPostForm();
 }
 
 function showApp(user) {
@@ -1652,6 +1701,7 @@ function showAuth() {
   latestNotice = null;
   latestMessage = 0;
   chat.clear();
+  groups.clear();
   $("#toast").hidden = true;
   $("#notice-list").replaceChildren();
   renderRequests([]);

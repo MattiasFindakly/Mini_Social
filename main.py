@@ -11,16 +11,19 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+import bot_groups
 import bot_polls
 import botlife
 import bots
 import chat
+import groups
 import polls
 import stories
 from bot_clock import TEMPOS, bot_tick, get_tempo, run_bot_plans, tick_lock
-from core import (BASE, COOKIE, REACTIONS, SESSION_DAYS, UPLOADS, add_column, clean_name, clean_text, current_user,
-                  db, delete_image, delete_images, edit_content, friend_status, friends_of, has_file, image_url,
-                  public_user, read_content, read_image, require_own, require_row, user_by_name, write_image)
+from core import (BASE, COOKIE, MY_GROUPS, REACTIONS, SESSION_DAYS, UPLOADS, add_column, clean_name, clean_text,
+                  current_user, db, delete_image, delete_images, edit_content, friend_status, friends_of, has_file, image_url,
+                  public_user, read_content, read_image, require_own, require_post, require_row, user_by_name, write_image)
+from groups import require_group
 from memory import INTERESTS, memory
 
 MAX_POST_LENGTH = 5000
@@ -203,6 +206,10 @@ def init_db():
         conn.executescript(NOTIFICATIONS_SQL)
         conn.executescript(chat.CHAT_SQL)
         conn.executescript(polls.POLL_SQL)
+        conn.executescript(groups.GROUP_SQL)
+        for table in ("posts", "notifications"):
+            add_column(conn, table, "group_id", "INTEGER REFERENCES user_groups(id) ON DELETE CASCADE")
+        conn.executescript(groups.GROUP_TRIGGERS)
 
 
 @asynccontextmanager
@@ -210,12 +217,14 @@ async def lifespan(app):
     init_db()
     with db() as conn:
         bots.create(conn, UPLOADS, hasher)
+        bot_groups.create(conn)
     memory.load()
     yield
 
 
 app = FastAPI(title="Vimmel", lifespan=lifespan)
 app.include_router(chat.router)
+app.include_router(groups.router)
 app.include_router(polls.router)
 app.include_router(stories.router)
 
@@ -431,7 +440,8 @@ def set_reaction(kind, target_id, user_id, emoji):
         raise HTTPException(400, "Okänd reaktion")
     missing = "Inlägget finns inte" if kind == "post" else "Kommentaren finns inte"
     with db() as conn:
-        require_row(conn, f"{kind}s", target_id, missing)
+        target = require_row(conn, f"{kind}s", target_id, missing)
+        require_post(conn, target_id if kind == "post" else target["post_id"], user_id)
         conn.execute(f"DELETE FROM {kind}_reactions WHERE {kind}_id = ? AND user_id = ?",
                      (target_id, user_id))
         if emoji:
@@ -456,8 +466,10 @@ POSTS_SQL = """
     SELECT posts.id AS post_id, posts.text, posts.image, posts.extend, posts.edited_at,
            strftime('%Y-%m-%dT%H:%M:%SZ', posts.created_at) AS created_at,
            (SELECT COUNT(*) FROM comments WHERE comments.post_id = posts.id) AS comment_count,
-           users.id, users.username, users.name, users.avatar
+           users.id, users.username, users.name, users.avatar,
+           posts.group_id, user_groups.name AS group_name, user_groups.icon, user_groups.private, user_groups.owner_id
     FROM posts JOIN users ON users.id = posts.user_id
+    LEFT JOIN user_groups ON user_groups.id = posts.group_id
 """
 
 
@@ -509,6 +521,9 @@ def posts_to_dicts(conn, rows, viewer_id):
         "edited": row["edited_at"] is not None,
         "additions": additions[row["post_id"]],
         "poll": votes.get(row["post_id"]),
+        "group": {"id": row["group_id"], "name": row["group_name"], "icon": row["icon"],
+                  "private": bool(row["private"])} if row["group_id"] else None,
+        "can_delete": viewer_id in (row["id"], row["owner_id"]),
     } for row in rows]
 
 
@@ -517,10 +532,15 @@ def list_posts(
     feed: str = "all",
     author: str | None = None,
     before: int | None = None,
+    group: int | None = None,
     user=Depends(current_user),
 ):
-    """En sida inlägg, nyast först. feed=friends ger dina och vänners.
+    """En sida inlägg, nyast först. feed=friends ger dina, vänners och gruppernas.
     before=id ger nästa sida."""
+    if group is not None:
+        with db() as conn:
+            require_group(conn, group, user["id"])
+        return read_page(feed, author, before, user, group)
     posts = read_page(feed, author, before, user)
     # Längst ner i flödet har bottarna mer att visa, äldre saker, så att det inte tar slut
     if before is not None and not author and len(posts) < PAGE_SIZE:
@@ -545,7 +565,7 @@ def add_older_posts(feed, oldest_id, count, viewer):
     return bool(made)
 
 
-def read_page(feed, author, before, user):
+def read_page(feed, author, before, user, group=None):
     with db() as conn:
         last = None  # (tid, id) för det sista inlägget på förra sidan
         if before is not None:
@@ -553,7 +573,7 @@ def read_page(feed, author, before, user):
             if row is None:
                 return []
             last = tuple(row)
-        if feed == "friends":
+        if feed == "friends" and group is None:
             ids = memory.feed(user["id"], last, PAGE_SIZE)
             marks = ",".join("?" * len(ids))
             rows = conn.execute(
@@ -561,25 +581,30 @@ def read_page(feed, author, before, user):
             ).fetchall()
         else:
             conditions, values = [], []
-            if author:
-                conditions.append("users.username = ?")
-                values.append(author)
+            if group is not None:
+                conditions.append("posts.group_id = ?")
+                values.append(group)
+            elif author:  # på en profil syns bara det från grupper du också är med i
+                conditions.append(f"users.username = ? AND (posts.group_id IS NULL OR posts.group_id IN {MY_GROUPS})")
+                values += [author, user["id"]]
+            else:
+                conditions.append("posts.group_id IS NULL")
             if last:
                 conditions.append("(posts.created_at, posts.id) < (?, ?)")
                 values.extend(last)
-            where = "WHERE " + " AND ".join(conditions) + " " if conditions else ""
+            where = "WHERE " + " AND ".join(conditions)
             rows = conn.execute(
-                POSTS_SQL + where + "ORDER BY posts.created_at DESC, posts.id DESC LIMIT ?",
+                POSTS_SQL + where + " ORDER BY posts.created_at DESC, posts.id DESC LIMIT ?",
                 (*values, PAGE_SIZE)
             ).fetchall()
         return posts_to_dicts(conn, rows, user["id"])
 
 
 @app.get("/api/updates")
-def updates(after: int = 0, feed: str = "all", user=Depends(current_user)):
+def updates(after: int = 0, feed: str = "all", group: int | None = None, user=Depends(current_user)):
     """Nya inlägg sedan det översta man har (after)."""
     bot_tick(user)
-    page = list_posts(feed=feed, author=None, before=None, user=user)
+    page = list_posts(feed=feed, author=None, before=None, group=group, user=user)
     ids = [post["id"] for post in page]
     return page[:ids.index(after)] if after in ids else page
 
@@ -611,15 +636,19 @@ def create_post(
     image: UploadFile | None = File(None),
     extend: str = Form("none"),
     options: Annotated[list[str], Form()] = [],  # svaren, om det är en omröstning
+    group: Annotated[int | None, Form()] = None,
     user=Depends(current_user),
 ):
     check_extend(extend)
     options = polls.clean_options(options, text)
+    if group is not None:
+        with db() as conn:
+            require_group(conn, group, user["id"], member=True)
     text, filename = read_content(text, image, MAX_POST_LENGTH, "Inlägget")
     with db() as conn:
         post_id = conn.execute(
-            "INSERT INTO posts (user_id, text, image, extend) VALUES (?, ?, ?, ?)",
-            (user["id"], text, filename, extend),
+            "INSERT INTO posts (user_id, text, image, extend, group_id) VALUES (?, ?, ?, ?, ?)",
+            (user["id"], text, filename, extend, group),
         ).lastrowid
         botlife.on_post(conn, post_id, memory.circle(user["id"]))
         if options:
@@ -634,7 +663,7 @@ def create_post(
 @app.get("/api/posts/{post_id}")
 def get_post(post_id: int, user=Depends(current_user)):
     with db() as conn:
-        require_row(conn, "posts", post_id, "Inlägget finns inte längre")
+        require_post(conn, post_id, user["id"])
         row = conn.execute(POSTS_SQL + "WHERE posts.id = ?", (post_id,)).fetchone()
         return posts_to_dicts(conn, [row], user["id"])[0]
 
@@ -672,8 +701,12 @@ def set_extend(post_id: int, data: Extend, user=Depends(current_user)):
 
 @app.delete("/api/posts/{post_id}")
 def delete_post(post_id: int, user=Depends(current_user)):
+    """Den som skrev inlägget, eller den som startat gruppen det ligger i."""
     with db() as conn:
-        require_own(conn, "posts", post_id, user["id"], "Inlägget finns inte")
+        post = require_row(conn, "posts", post_id, "Inlägget finns inte")
+        group = conn.execute("SELECT owner_id FROM user_groups WHERE id = ?", (post["group_id"],)).fetchone()
+        if not group or group["owner_id"] != user["id"]:
+            require_own(conn, "posts", post_id, user["id"], "Inlägget finns inte")
         images = conn.execute(
             "SELECT image FROM posts WHERE id = :id "
             "UNION ALL SELECT image FROM comments WHERE post_id = :id "
@@ -682,7 +715,7 @@ def delete_post(post_id: int, user=Depends(current_user)):
         ).fetchall()
         # Kommentarer, reaktioner och tillägg följer med (ON DELETE CASCADE)
         conn.execute("DELETE FROM posts WHERE id = ?", (post_id,))
-    memory.remove_post(user["id"], post_id)
+    memory.remove_post(post["user_id"], post["group_id"], post_id)
     delete_images(images)
     return {"ok": True}
 
@@ -697,7 +730,7 @@ def create_addition(
     user=Depends(current_user),
 ):
     with db() as conn:
-        post = require_row(conn, "posts", post_id, "Inlägget finns inte")
+        post = require_post(conn, post_id, user["id"])
         friend_ids = {row["id"] for row in friends_of(conn, user["id"])}
         if not may_extend(post["user_id"], post["extend"], user["id"], friend_ids):
             raise HTTPException(403, "Du får inte bygga vidare på det här inlägget")
@@ -769,7 +802,7 @@ def comments_to_dicts(conn, rows, viewer_id):
 def list_comments(post_id: int, user=Depends(current_user)):
     """Kommentarerna på ett inlägg, äldst först, med svaren under sin kommentar."""
     with db() as conn:
-        require_row(conn, "posts", post_id, "Inlägget finns inte")
+        require_post(conn, post_id, user["id"])
         return comment_threads(conn, post_id, user["id"])
 
 
@@ -794,7 +827,7 @@ def create_comment(
     user=Depends(current_user),
 ):
     with db() as conn:
-        require_row(conn, "posts", post_id, "Inlägget finns inte")
+        require_post(conn, post_id, user["id"])
         if parent_id is not None:
             parent = require_row(conn, "comments", parent_id, "Kommentaren finns inte")
             if parent["post_id"] != post_id:
@@ -845,7 +878,7 @@ def delete_comment(comment_id: int, user=Depends(current_user)):
 def list_notices(conn, user_id):
     """Dina aviseringar, senaste först. Reaktioner på samma sak samlas i en."""
     rows = conn.execute("""
-        SELECT n.id AS notice_id, n.kind, n.post_id, n.comment_id, n.seen,
+        SELECT n.id AS notice_id, n.kind, n.post_id, n.comment_id, n.seen, n.group_id, user_groups.name AS group_name,
                strftime('%Y-%m-%dT%H:%M:%SZ', n.created_at) AS happened,
                COALESCE(pr.emoji, cr.emoji) AS emoji,
                COALESCE(additions.text, comments.text, posts.text, '') AS about,
@@ -855,12 +888,13 @@ def list_notices(conn, user_id):
         LEFT JOIN posts ON posts.id = n.post_id
         LEFT JOIN comments ON comments.id = n.comment_id
         LEFT JOIN additions ON additions.id = n.addition_id
+        LEFT JOIN user_groups ON user_groups.id = COALESCE(n.group_id, posts.group_id)
         LEFT JOIN post_reactions pr ON n.kind = 'reaction' AND n.comment_id IS NULL
             AND pr.post_id = n.post_id AND pr.user_id = n.actor_id
         LEFT JOIN comment_reactions cr ON n.kind = 'reaction'
             AND cr.comment_id = n.comment_id AND cr.user_id = n.actor_id
-        WHERE n.user_id = ? ORDER BY n.id DESC LIMIT 300
-    """, (user_id,)).fetchall()
+        WHERE n.user_id = ? AND (posts.group_id IS NULL OR NOT user_groups.private OR posts.group_id IN """ + MY_GROUPS
+                        + ") ORDER BY n.id DESC LIMIT 300", (user_id, user_id)).fetchall()
     notices = {}
     for row in rows:
         together = row["kind"] == "reaction"
@@ -869,6 +903,7 @@ def list_notices(conn, user_id):
             "id": row["notice_id"], "kind": row["kind"], "post_id": row["post_id"],
             "comment_id": row["comment_id"], "created_at": row["happened"],
             "text": row["about"][:80], "users": [], "emojis": [], "unread": False,
+            "group": {"id": row["group_id"], "name": row["group_name"]} if row["group_id"] else None,
         })
         notice["users"].append(public_user(row))
         if row["emoji"] and row["emoji"] not in notice["emojis"]:
@@ -908,7 +943,8 @@ def live(posts: str = "", comments: str = "", after: int | None = None, profile:
     ids, open_ids = number_list(posts), number_list(comments)
     with db() as conn:
         marks = ",".join("?" * len(ids))
-        rows = conn.execute(POSTS_SQL + f"WHERE posts.id IN ({marks})", ids).fetchall()
+        rows = conn.execute(POSTS_SQL + f"WHERE posts.id IN ({marks}) AND (posts.group_id IS NULL "
+                            f"OR NOT user_groups.private OR posts.group_id IN {MY_GROUPS})", (*ids, user["id"])).fetchall()
         shown = posts_to_dicts(conn, rows, user["id"])
         for post in shown:
             if post["id"] in open_ids:
@@ -962,9 +998,10 @@ def liked_posts(username: str, user=Depends(current_user)):
             raise HTTPException(403, "Gillade inlägg är dolda")
         rows = conn.execute(
             POSTS_SQL + "JOIN post_reactions ON post_reactions.post_id = posts.id "
-            "WHERE post_reactions.user_id = ? AND post_reactions.emoji = ? "
+            f"WHERE post_reactions.user_id = ? AND post_reactions.emoji = ? "
+            f"AND (posts.group_id IS NULL OR posts.group_id IN {MY_GROUPS}) "
             "ORDER BY post_reactions.rowid DESC LIMIT 100",
-            (person["id"], LIKE_EMOJI),
+            (person["id"], LIKE_EMOJI, user["id"]),
         ).fetchall()
         return posts_to_dicts(conn, rows, user["id"])
 

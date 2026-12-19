@@ -110,12 +110,52 @@
           <nav class="tabs feed-tabs">
             <a id="tab-friends" class="tab" href="#/">👥 Vänner</a>
             <a id="tab-explore" class="tab" href="#/upptack">🧭 Upptäck</a>
+            <a class="tab" href="#/grupper">🏘️ Grupper</a>
           </nav>
 
           <div id="posts"></div>
           <p id="no-posts" class="muted empty" hidden></p>
           <p id="more-posts" class="muted empty" hidden>Hämtar fler…</p>
         </div>
+
+        <!-- Alla grupper -->
+        <div id="groups" hidden>
+          <nav class="tabs feed-tabs groups-tabs">
+            <a class="tab" href="#/">👥 Vänner</a>
+            <a class="tab" href="#/upptack">🧭 Upptäck</a>
+            <a class="tab active" href="#/grupper">🏘️ Grupper</a>
+          </nav>
+          <div class="group-tools">
+            <input id="group-search" type="search" placeholder="Sök bland grupperna" aria-label="Sök bland grupperna" autocomplete="off">
+            <button type="button" id="new-group" class="button">+ Starta en grupp</button>
+          </div>
+          <div id="group-list"></div>
+          <p id="no-groups" class="muted empty" hidden></p>
+        </div>
+
+        <!-- En grupp -->
+        <div id="group" hidden>
+          <section class="card group-head">
+            <div id="group-icon" class="group-icon big"></div>
+            <div class="group-head-text">
+              <h2 id="group-name"></h2>
+              <div id="group-facts" class="muted small"></div>
+              <p id="group-description" class="post-text"></p>
+              <div id="group-buttons" class="friendship"></div>
+            </div>
+            <div id="group-requests" class="group-people" hidden></div>
+            <details id="group-members" class="group-people">
+              <summary></summary>
+              <div id="group-people"></div>
+            </details>
+          </section>
+          <p id="group-locked" class="muted empty" hidden>🔒 Bara medlemmar ser vad som skrivs här.</p>
+          <div id="group-form-slot"></div>
+          <div id="group-posts"></div>
+          <p id="no-group-posts" class="muted empty" hidden>Inga inlägg än. Skriv det första!</p>
+          <p id="more-group-posts" class="muted empty" hidden>Hämtar fler…</p>
+        </div>
+        <p id="group-error" class="card muted" role="alert" hidden></p>
 
         <!-- En profil -->
         <div id="profile" hidden>
@@ -289,6 +329,27 @@
       <button type="button" id="viewer-next" class="viewer-nav" aria-label="Nästa">›</button>
     </dialog>
 
+    <dialog id="group-dialog">
+      <form id="group-form">
+        <h3 id="group-form-title"></h3>
+        <label>Namn<input name="name" maxlength="40" autocomplete="off" required></label>
+        <label>Beskrivning<textarea name="description" rows="3" maxlength="300"></textarea></label>
+        <label class="inline">Symbol <select name="icon"></select></label>
+        <label class="inline">Vem får vara med?
+          <select name="private">
+            <option value="">Öppen: alla kan gå med</option>
+            <option value="1">Privat: man måste fråga</option>
+          </select>
+        </label>
+        <label class="inline"><input type="checkbox" name="political"> 🏛️ Handlar om politik</label>
+        <p class="error" role="alert"></p>
+        <div class="actions">
+          <button type="button" class="button secondary close">Avbryt</button>
+          <button id="group-save" class="button"></button>
+        </div>
+      </form>
+    </dialog>
+
     <!-- Ett inlägg från en avisering -->
     <dialog id="post-dialog">
       <header class="post-dialog-head">
@@ -387,5 +448,6 @@
   <script src="/static/app.js"></script>
   <script src="/static/story-editor.js"></script>
   <script src="/static/chat.js"></script>
+  <script src="/static/groups.js"></script>
 </body>
 </html>
