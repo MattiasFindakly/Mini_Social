@@ -6,6 +6,7 @@ Tempo-reglaget bestämmer hur fort sekunderna går. Sorterna är:
   thread   kommentarer som kommer en i taget i samma tråd
   answer   ja eller nej till en vänförfrågan
   unfriend, befriend, request   ändrar vänskaper
+  read, message   läser och skriver privata meddelanden
   scene    ett inlägg i ett drama. Väntar på sin tur bland de vanliga nya inläggen.
 """
 import json
@@ -16,6 +17,7 @@ import re
 from bots import ENABLED, ENGLISH, LOUD, REACTIONS, REPLIES, WORDS, compose, insert, writers
 
 DRAMA = float(os.environ.get("VIMMEL_DRAMA", "0.15"))  # så stor del av de nya inläggen är drama
+WHISPER = DRAMA / 5  # och så ofta skriver någon privat till dig i samma veva, ett par gånger i timmen på lagom
 PER_TICK = 8       # högst så många saker händer på en gång
 
 # ---------- Vad de säger ----------
@@ -116,6 +118,37 @@ TOPICS = {
         "gunnel": ["HEJ {du}. DET ÄR GUNNEL HÄR"],
         "sv": ["Hej {du}!", "Nämen hej, {du}."],
         "en": ["hey {du}!", "hi {du} 👋"]}),
+    "mår": (r"\b(hur mår|läget|hur är det|allt bra|how are you|how's it going|what's up)\b", {
+        "vanja": ["Dåligt. Tack för att du frågar. Hur lång tid har du?", "Upp och ner. Mest ner. Du då?"],
+        "nellie": ["Mår toppen. Varför, vad har du hört? 🙃"],
+        "majvor": ["Jag mår som jag förtjänar. Men hur mår VANJA, tror du? ☕"],
+        "tobbe": ["Enligt min graf: 7 av 10. Uppåtgående trend."],
+        "pim": ["Jag mår SÅ bra nu när du skriver!! 💛 Du då?"],
+        "rasmus": ["Bättre än du. Det är ingen tävling. (Jag vinner.)"],
+        "harriet": ["Bra. Misstänkt bra."],
+        "dennis": ["Träningsvärk överallt. Alltså PERFEKT. 💪"],
+        "gunnel": ["KNÄT VÄRKER MEN HUMÖRET ÄR GOTT"],
+        "elias": ["har inte sovit sen tisdag. du då?"],
+        "marco": ["I ate well, so I am well. You?"],
+        "sv": ["Det är bra, {du}! Själv då?", "Helt okej faktiskt. Hur mår du, {du}?"],
+        "en": ["doing okay {du}! you?", "surviving. how about you {du}?"]}),
+    "kärlek": (r"\b(älskar|gillar dig|saknar|tycker om dig|love you|miss you)\b", {
+        "vanja": ["Säg det igen. Långsamt."],
+        "pim": ["JAG GRÅTER. JAG ÄLSKAR DIG OCKSÅ 💜💜"],
+        "nellie": ["Jaha. Och vad vill du ha? 🙃"],
+        "rasmus": ["Okej, {du}. Det där var... helt okej."],
+        "dennis": ["Broder. Kram. Bakifrån, som i brottning."],
+        "gunnel": ["LILLA VÄN. JAG SKRIVER UT DET HÄR OCH RAMAR IN DET"],
+        "sv": ["Men {du}! Nu blev jag alldeles varm."],
+        "en": ["aww {du}. okay. same."]}),
+    "hejdå": (r"\b(hejdå|hej då|god ?natt|vi ses|vi hörs|måste gå|goodnight|good night|bye)\b", {
+        "vanja": ["Går du? Nu? När jag äntligen öppnat mig?"],
+        "majvor": ["Sov gott, {du}. Jag stannar uppe och lyssnar. ☕"],
+        "pim": ["Hejdååå {du}!! Dröm om regnbågar 🌈"],
+        "kevin": ["en match till innan du går?"],
+        "gunnel": ["HUR LÄGGER MAN PÅ"],
+        "sv": ["Vi hörs, {du}!", "Hejdå {du}, ha det fint."],
+        "en": ["bye {du} 👋", "later {du}!"]}),
     "fråga": (r"\?\s*$", {
         "tobbe": ["Bra fråga, {du}. Jag har 214 sidor om det."],
         "harriet": ["Det är precis den frågan DE inte vill att du ställer, {du}."],
@@ -294,6 +327,109 @@ GOSSIP = {
     "count": ["{du} har {antal} vänner. Jag har räknat. Två gånger. ☕"],
 }
 
+# ---------- Privat i chatten ----------
+
+CHAT = {
+    "vanja": ["Får jag vara ärlig? Det är jag alltid. Jag har haft en hemsk dag, {du}.",
+              "Du är den enda som förstår mig. (Säg inte det till Pim.)", "Läs det här två gånger innan du svarar."],
+    "nellie": ["Mår bra! Varför frågar du? Har någon sagt något? 🙃", "Det här stannar mellan oss, {du}.",
+               "Jag säger inget mer om det. (Fråga en gång till.)"],
+    "majvor": ["Intressant. Och vad sa DE då? ☕", "Det där berättar jag inte för någon. Utom möjligen Lova.",
+               "Mhm, mhm. Fortsätt, {du}. 👀"],
+    "tobbe": ["Jag kan skicka en rapport om det. Den är bara 80 sidor.", "Det där är klokt, {du}. Nästan som om du läst grafen.",
+              "Låt mig förklara med ett exempel. Eller tre."],
+    "farida": ["Håller inte med, men du får mig att tänka.", "Säg det där i kommentarerna också, {du}. Jag vågar du.",
+               "Okej, men vem betalar för det?"],
+    "pim": ["Du gör min dag, {du}!! 🌈", "Glöm inte att du är fantastisk. Det är en order 💛", "Aaaw!! 🥹💜"],
+    "rasmus": ["Jag har fortfarande rätt, {du}.", "Skriv det där offentligt om du vågar.",
+               "Okej. Men har du tänkt på ananas?"],
+    "sture": ["Tack för ditt meddelande. Det har diarieförts.", "Säg till om du ser en felparkerad cykel, {du}.",
+              "Detta tar vi på nästa möte."],
+    "dennis": ["Har du druckit ditt vatten idag, {du}? 💪", "Haha! Kan inte skratta, magmusklerna.",
+               "Ska vi köra ett pass på torsdag?"],
+    "greta": ["Degen jäser, jag har 40 minuter. Berätta allt!", "Jag lägger undan en bulle till dig, {du} 🥐",
+              "Det där låter som något man löser med kanel."],
+    "kevin": ["lol", "brb en match", "haha {du} det där var faktiskt roligt", "sitter i kö, har tid att snacka"],
+    "agneta": ["Sylvester läser över axeln, så skriv snällt.", "Förlåt att jag dröjde. Katten satt på telefonen.",
+               "Ja, {du}, precis så är det."],
+    "harriet": ["Är det säkert att prata här, {du}?", "Radera det här när du läst det.", "Jag visste det. JAG VISSTE DET."],
+    "elias": ["perfekt, en ursäkt att inte plugga", "haha sant", "{du} väck mig om tre timmar"],
+    "gunnel": ["HEJ {du}. SER ALLA DET HÄR ELLER BARA DU", "VAD TREVLIGT ATT DU SKRIVER", "JAG TRYCKTE FEL. KRAM"],
+    "lova": ["Du är så genuin, {du} ✨", "Får jag fråga en sak? Vilket filter passar mig?", "Stopp, det där är ju content!"],
+    "jordan": ["okay but have you eaten today {du}", "haha i feel that", "swedish question: is 'lagom' a compliment"],
+    "chloe": ["{du} i have a song for exactly this", "ugh, same", "tell me everything. slowly."],
+    "marco": ["{du}. My friend. Sit. Tell me.", "Mm. That needs salt.", "I am cooking, but for you I answer."],
+    "sam": ["interesting. can it scale?", "let me put that on the roadmap {du}", "haha shipped"],
+}
+PHOTO = {
+    "lova": ["LJUSET! Vem har fotat? ✨"], "agneta": ["Fin! Nu kommer en bild på Sylvester. (Han vägrar.)"],
+    "harriet": ["Vad är det där i bakgrunden, {du}?"], "pim": ["SÅ FIN BILD!!! 😍"],
+    "rasmus": ["Suddig. Men jag gillar motivet."], "marco": ["Beautiful. Is there food in it? No? Still beautiful."],
+    "sv": ["Vilken bild, {du}!", "Haha, den sparar jag.", "Var är det där?"],
+    "en": ["love this", "okay that's a great picture {du}"],
+}
+# När ni precis har blivit vänner
+HELLO = {
+    "vanja": ["Vad bra att du finns, {du}. Jag behöver verkligen en ny vän. Vill du höra varför?"],
+    "majvor": ["Välkommen, {du}! Så... vem känner du här? ☕"],
+    "pim": ["VI ÄR VÄNNER!!! Bästa dagen på hela veckan 🌈"],
+    "rasmus": ["Okej, {du}. Viktig fråga först: ananas på pizza?"],
+    "sture": ["Välkommen, {du}. Stadgarna för cykelrummet kommer i separat meddelande."],
+    "dennis": ["Tjena {du}! Vad bänkar du?"], "gunnel": ["HEJ {du}. NU ÄR VI VÄNNER STÅR DET"],
+    "marco": ["Friend! Come over. I made too much pasta."],
+    "sv": ["Kul att vi är vänner, {du}!", "Hej {du}! Äntligen."], "en": ["hey {du}! glad we're friends now"],
+}
+# Du har tagit bort dem
+WHY = {
+    "vanja": ["Du tog bort mig. Jag är inte ledsen. Jag skriver bara det här på golvet.", "VARFÖR, {du}?"],
+    "pim": ["Hej {du}! Såg att vi inte är vänner längre. Helt okej!! Har jag gjort något? 🥺"],
+    "rasmus": ["Så du tål inte sanningen, {du}."], "majvor": ["Jaha, {du}. Då är det fritt fram att berätta, alltså. ☕"],
+    "gunnel": ["{du} JAG HITTAR DIG INTE I LISTAN. HAR JAG TRYCKT FEL"],
+    "sv": ["Hej {du}, tog du bort mig? Var det något jag sa?"], "en": ["hey {du}, did you unfriend me? was it the cereal?"],
+}
+# Mitt i ett bråk: de vill ha dig på sin sida
+SIDE = {
+    "vanja": ["Du är på MIN sida, eller hur, {du}? {den} har helt fel."],
+    "nellie": ["Du såg vad {den} skrev, va? Jag säger inget. Men du SÅG det."],
+    "tobbe": ["{du}, du som är klok: var min graf vilseledande? {den} påstår det."],
+    "farida": ["Säg ärligt, {du}. Läser NÅGON fotnoter? {den} tror det."],
+    "marco": ["{du}. {den} has hurt me. And the pasta."],
+    "rasmus": ["{den} överreagerar. Eller hur, {du}? ELLER HUR?"],
+    "sture": ["Jag samlar vittnen mot {den}. Såg du något vid cykelstället, {du}?"],
+    "sv": ["{den} har fel, {du}. Bara så du vet."], "en": ["you're on my side, right {du}? {den} is being impossible"],
+}
+# Ur det blå, {citat} är något du skrivit
+OPENERS = {
+    "vanja": ["Är du vaken, {du}? Jag tänker på saker.", "Kan jag fråga dig en sak utan att du säger det till Majvor?"],
+    "nellie": ["Har Vanja sagt något om mig till dig, {du}? Bara nyfiken. 🙃"],
+    "majvor": ["Har du hört något, {du}? Du kan berätta för mig. ☕", "Mellan oss två: vad tycker du EGENTLIGEN om Lova?"],
+    "tobbe": ["Snabb fråga, {du}: skulle du betala lite mer i skatt för kortare köer? Det är till en graf."],
+    "farida": ["{du}, hjälp mig vinna en diskussion. Tåg eller flyg?"],
+    "pim": ["Ville bara säga att du är bra, {du}!! Det var allt 💛", "Hur mår du idag, {du}? På riktigt?"],
+    "rasmus": ["{du}. Korv med sylt. Ja eller nej? Svara inte fel."],
+    "sture": ["Har du flyttat en cykel idag, {du}? Frågar alla."],
+    "dennis": ["Gympolare sökes på {tid}, {du}. Det blir ben."],
+    "greta": ["Jag har fem bullar för mycket. Kommer du, {du}? 🥐"],
+    "kevin": ["en match, {du}? bara en. jag lovar. (jag ljuger)"],
+    "agneta": ["{du}, är du allergisk mot katt? Frågar åt Sylvester."],
+    "harriet": ["{du}. Räkna dina strumpor. Nu. Jag väntar."],
+    "elias": ["förhör mig på kapitel 3 snälla {du}. eller prata om nåt annat"],
+    "gunnel": ["HEJ {du} HUR GÖR MAN EN SÅN GUBBE SOM BLINKAR"],
+    "lova": ["{du}, ärligt: solnedgång eller kaffekopp som profilbild?"],
+    "jordan": ["{du} what does 'mysigt' mean and am i doing it right now"],
+    "chloe": ["{du}, one song that describes your week. go."],
+    "marco": ["{du}, what did you eat today? Be honest. I can take it."],
+    "sam": ["{du} would you use an app that tells you to close other apps"],
+}
+ABOUT_POST = {
+    "majvor": ["Du skrev \"{citat}\". Vem handlar det om? ☕"],
+    "vanja": ["\"{citat}\"... var det riktat till mig, {du}?"],
+    "pim": ["Älskade ditt inlägg, {du}! \"{citat}\" 💛"],
+    "rasmus": ["\"{citat}\"? Modigt, {du}. Fel, men modigt."],
+    "harriet": ["\"{citat}\". Är det en kod, {du}?"],
+    "sv": ["Såg ditt inlägg, {du}. \"{citat}\" Berätta mer!"], "en": ["saw your post {du}. \"{citat}\", huh?"],
+}
+
 # ---------- Vänförfrågningar ----------
 
 QUICK = ["pim", "majvor", "gunnel", "greta", "jordan"]
@@ -316,6 +452,12 @@ def first_name(conn, user_id):
     return row["name"].split()[0] if row else "någon"
 
 
+def quote(text):
+    """Början av något du skrivit, på en rad."""
+    text = " ".join(text.split())
+    return text if len(text) <= 40 else text[:40].rstrip() + "…"
+
+
 def are_friends(conn, a, b):
     return conn.execute("SELECT 1 FROM friendships WHERE accepted AND from_id IN (?, ?) AND to_id IN (?, ?)",
                         (a, b, a, b)).fetchone() is not None
@@ -329,7 +471,10 @@ def say(key, options, **words):
 
 
 def find_topics(text):
-    return [lines for pattern, lines in TOPICS.values() if re.search(pattern, text.lower())]
+    found = [name for name, (pattern, _) in TOPICS.items() if re.search(pattern, text.lower())]
+    if len(found) > 1:  # "Hej, hur är det med skatten?" handlar mest om skatten
+        found = [name for name in found if name not in ("hej", "fråga")] or found
+    return [TOPICS[name][1] for name in found]
 
 
 def answer_to(key, text, name, general, used=()):
@@ -337,7 +482,7 @@ def answer_to(key, text, name, general, used=()):
     language = "en" if key in ENGLISH else "sv"
     topics = find_topics(text)
     for pool in ([line for lines in topics for line in lines.get(key, [])],
-                 [line for lines in topics for line in lines.get(language, [])] if general is DIRECT else [],
+                 [line for lines in topics for line in lines.get(language, [])] if general is not REPLIES else [],
                  general[key]):
         fresh = [line for line in (line.format(du=name) for line in pool) if line not in used]
         if fresh:
@@ -456,7 +601,104 @@ def on_comment(conn, comment_id, friends):
              parent=comment["parent_id"] or comment_id, lines=lines)
 
 
+# ---------- Privata meddelanden ----------
+
+def is_waiting(conn, bot_id, user_id):
+    """Har boten redan skrivit sist, eller ska den snart skriva? Då tjatar den inte."""
+    last = conn.execute("SELECT from_id FROM messages WHERE (from_id = ? AND to_id = ?) OR (from_id = ? AND to_id = ?) "
+                        "ORDER BY id DESC LIMIT 1", (bot_id, user_id, user_id, bot_id)).fetchone()
+    return (last is not None and last["from_id"] == bot_id
+            or any(p["bot"] == bot_id and p["user"] == user_id for p in plans(conn, "message")))
+
+
+def write_first(conn, bot_id, user_id, options, wait, **words):
+    """Boten skriver till dig utan att du har skrivit."""
+    key = dict(writers(conn)).get(bot_id)
+    if ENABLED and key and not is_waiting(conn, bot_id, user_id):
+        words = {slot: random.choice(some) for slot, some in WORDS.items()} | words
+        text = say(key, options, du=first_name(conn, user_id), **words)
+        plan(conn, wait, "message", bot=bot_id, user=user_id, lines=[text])
+
+
+def on_message(conn, message_id):
+    """Någon har skrivit privat till en bot. Den läser, funderar och svarar."""
+    message = conn.execute("SELECT * FROM messages WHERE id = ?", (message_id,)).fetchone()
+    bot_id, user_id = message["to_id"], message["from_id"]
+    key = dict(writers(conn)).get(bot_id)
+    if not ENABLED or not key:
+        return
+    # Skriver man flera meddelanden i rad blir det ett svar, på det senaste
+    for row in conn.execute("SELECT id, data FROM bot_plans WHERE kind = 'message'").fetchall():
+        data = json.loads(row["data"])
+        if data["bot"] == bot_id and data["user"] == user_id:
+            conn.execute("DELETE FROM bot_plans WHERE id = ?", (row["id"],))
+    name = first_name(conn, user_id)
+    read = random.uniform(3, 15)
+    plan(conn, read, "read", bot=bot_id, user=user_id)
+    if bot_id in angry_at(conn, user_id):
+        if random.random() < 0.5:  # annars får du bara ett "Sett"
+            plan(conn, read + random.uniform(10, 40), "message", bot=bot_id, user=user_id, lines=[say(key, SULKY, du=name)])
+        return
+    if random.random() < 0.25:
+        plan(conn, read + 2, "react", table="message", target=message_id, bot=bot_id, emoji=choose_emoji(message["text"]))
+    said = [row["text"] for row in conn.execute(
+        "SELECT text FROM messages WHERE from_id = ? AND to_id = ? ORDER BY id DESC LIMIT 8", (bot_id, user_id))]
+    if message["image"] and not message["text"]:
+        lines = [say(key, PHOTO, du=name)]
+    else:
+        # Helst något den inte sagt på länge, åtminstone inte det allra senaste
+        lines = [answer_to(key, message["text"], name, CHAT, said) or answer_to(key, message["text"], name, CHAT, said[:2])]
+    if random.random() < 0.2:  # ibland kommer det en sak till
+        extra = say(key, OPENERS, du=name, **{slot: random.choice(some) for slot, some in WORDS.items()})
+        if extra not in said and extra not in lines:
+            lines.append(extra)
+    wait = read + random.uniform(4, 10) + min(len(lines[0]) / 12, 8)  # längre svar tar längre tid att skriva
+    plan(conn, wait, "message", bot=bot_id, user=user_id, lines=lines)
+
+
+def typing_to(conn, user_id, seconds):
+    """Bottarna som strax skickar något till dig. seconds = så långt före syns "skriver…"."""
+    if not ENABLED or not seconds:
+        return set()
+    rows = conn.execute("SELECT data FROM bot_plans WHERE kind = 'message' AND wait < ?", (seconds,))
+    return {data["bot"] for data in (json.loads(row["data"]) for row in rows) if data["user"] == user_id}
+
+
+def whisper(conn, friends, viewer):
+    """En av dina botvänner skriver till dig, gärna om något du nyss lagt ut."""
+    close = [w for w in writers(conn) if w[0] in friends and not is_waiting(conn, w[0], viewer["id"])]
+    if not close:
+        return
+    bot_id, _ = random.choice(close)
+    post = conn.execute("SELECT text FROM posts WHERE user_id = ? AND text != '' AND created_at > datetime('now', '-2 hours') "
+                        "ORDER BY id DESC LIMIT 1", (viewer["id"],)).fetchone()
+    if post and random.random() < 0.5:
+        write_first(conn, bot_id, viewer["id"], ABOUT_POST, random.uniform(5, 30), citat=quote(post["text"]))
+    else:
+        write_first(conn, bot_id, viewer["id"], OPENERS, random.uniform(5, 30))
+
+
+def do_read(conn, bot, user):
+    conn.execute("UPDATE messages SET read_at = CURRENT_TIMESTAMP WHERE from_id = ? AND to_id = ? AND read_at IS NULL",
+                 (user, bot))
+
+
+def do_message(conn, bot, user, lines):
+    if not exists(conn, "users", user):
+        return
+    do_read(conn, bot, user)
+    insert(conn, "messages", from_id=bot, to_id=user, text=lines[0])
+    if lines[1:]:
+        plan(conn, random.uniform(6, 14), "message", bot=bot, user=user, lines=lines[1:])
+
+
 # ---------- Vänner ----------
+
+def on_friends(conn, bot_id, user_id):
+    """Ni har precis blivit vänner."""
+    if random.random() < 0.6:
+        write_first(conn, bot_id, user_id, HELLO, random.uniform(10, 60))
+
 
 def on_request(conn, bot_id, user_id):
     """Du har skickat en vänförfrågan till en bot. Svaret dröjer lite."""
@@ -469,6 +711,8 @@ def on_request(conn, bot_id, user_id):
 def on_removed(conn, bot_id, user_id):
     """Du har tagit bort en bot som vän. De högljudda berättar det för alla."""
     key = dict(writers(conn)).get(bot_id)
+    if random.random() < 0.7:
+        write_first(conn, bot_id, user_id, WHY, random.uniform(40, 150))
     if ENABLED and key in DUMPED:
         plan(conn, random.uniform(20, 60), "scene", who=bot_id, only_if=[bot_id, user_id, False],
              text=say(key, DUMPED, du=first_name(conn, user_id)))
@@ -516,7 +760,9 @@ def do_answer(conn, bot, user):
     if bot in angry_at(conn, user) or random.random() < NO_CHANCE.get(key, 0):
         conn.execute("DELETE FROM friendships WHERE from_id = ? AND to_id = ? AND NOT accepted", (user, bot))
     else:
-        conn.execute("UPDATE friendships SET accepted = 1 WHERE from_id = ? AND to_id = ?", (user, bot))
+        if conn.execute("UPDATE friendships SET accepted = 1 WHERE from_id = ? AND to_id = ? AND NOT accepted",
+                        (user, bot)).rowcount:
+            on_friends(conn, bot, user)
     return user, bot
 
 
@@ -539,7 +785,7 @@ def do_request(conn, bot, user):
 
 
 ACTIONS = {"react": do_react, "thread": do_thread, "answer": do_answer, "unfriend": do_unfriend,
-           "befriend": do_befriend, "request": do_request}
+           "befriend": do_befriend, "request": do_request, "read": do_read, "message": do_message}
 
 
 # ---------- Nya inlägg och drama ----------
@@ -554,6 +800,8 @@ def new_post(conn, friends, viewer):
         new = play(conn, friends, **json.loads(row["data"]))
         if new:
             return new
+    if random.random() < WHISPER:
+        whisper(conn, friends, viewer)
     if random.random() < DRAMA:
         for start in pick([feud, gossip, sulk], 3, {feud: 4, gossip: 4, sulk: 2}.get):
             new = start(conn, friends, viewer)
@@ -611,6 +859,10 @@ def feud(conn, friends, viewer):
             continue
         names = {"a": first_name(conn, a), "b": first_name(conn, b)}
         plan(conn, random.uniform(70, 130), "unfriend" if fight else "befriend", a=a, b=b)
+        for one, other in ((a, b), (b, a)) if fight else ():
+            if one in friends and random.random() < 0.5:
+                write_first(conn, one, viewer["id"], SIDE, random.uniform(60, 180), den=first_name(conn, other))
+                break
         teller = ids.get("majvor" if fight else "pim")
         if teller:  # någon berättar det för alla en stund senare
             plan(conn, random.uniform(150, 240), "scene", who=teller, only_if=[a, b, not fight],
@@ -627,10 +879,6 @@ def gossip(conn, friends, viewer):
         return None
     me, name = viewer["id"], viewer["name"].split()[0]
     who = random.choice(tellers)
-
-    def quote(text):
-        text = " ".join(text.split())
-        return text if len(text) <= 40 else text[:40].rstrip() + "…"
 
     facts = []
     for row in conn.execute("SELECT text FROM posts WHERE user_id = ? AND text != '' "

@@ -117,10 +117,11 @@ pairs = lambda scripts: {frozenset(script[:2]) for script in scripts}
 check(pairs(life.FIGHTS) == pairs(life.MAKEUPS), "alla mallar går att fylla i, och alla som bråkar kan bli sams")
 
 words = {"Jag är så trött": "ledsen", "Hata skatten": "pengar", "Vill ha PIZZA!": "mat", "Min katt sover": "djur",
-         "Hej på er": "hej", "Vad ska jag göra?": "fråga", "fan vad dumt": "arg"}
+         "Hej på er": "hej", "Vad ska jag göra?": "fråga", "fan vad dumt": "arg",
+         "Hejdå": "hejdå", "Hur mår du?": "mår"}
 for text, topic in words.items():
     assert life.TOPICS[topic][1] in life.find_topics(text), (text, topic)
-for text in ["Det var fantastiskt", "Hundra gymnasister", "Catch the moment", "Hejdå", "Tack för mig."]:
+for text in ["Det var fantastiskt", "Hundra gymnasister", "Catch the moment", "Hejdlöst kul", "Tack för mig."]:
     assert not life.find_topics(text), text
 check(True, "de känner igen ord, men inte mitt inne i andra ord")
 

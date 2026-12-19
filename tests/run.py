@@ -13,7 +13,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 AT_ONCE = 4
-SLOW = ["test_steg11", "test_steg10", "test_live"]  # börjar först, så att de inte blir ensamma kvar på slutet
+FIRST_PORT = int(os.environ.get("VIMMEL_TEST_PORT", "8765"))
+SLOW = ["test_steg11", "test_steg10", "test_live", "test_chatt"]  # börjar först, så att de inte blir ensamma kvar på slutet
 
 wanted = sys.argv[1:]
 files = [f for f in sorted(Path(__file__).parent.glob("test_*.py")) if not wanted or any(w in f.stem for w in wanted)]
@@ -21,7 +22,7 @@ files.sort(key=lambda f: f.stem not in SLOW)
 sys.stdout.reconfigure(encoding="utf-8")
 ports = queue.Queue()
 for number in range(AT_ONCE):
-    ports.put(8765 + number)
+    ports.put(FIRST_PORT + number)
 
 
 def run(f):

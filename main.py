@@ -1,15 +1,7 @@
-import heapq
-import os
 import re
 import secrets
 import sqlite3
-import threading
-import time
-from bisect import insort
-from collections import Counter, defaultdict
-from contextlib import asynccontextmanager, contextmanager
-from itertools import islice
-from pathlib import Path
+from contextlib import asynccontextmanager
 
 from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError
@@ -20,43 +12,27 @@ from pydantic import BaseModel
 
 import botlife
 import bots
+import chat
+from bot_clock import TEMPOS, bot_tick, get_tempo, run_bot_plans, tick_lock
+from core import (BASE, COOKIE, REACTIONS, SESSION_DAYS, UPLOADS, add_column, clean_name, clean_text, current_user,
+                  db, delete_image, delete_images, edit_content, friend_status, friends_of, has_file, image_url,
+                  public_user, read_content, read_image, require_own, require_row, user_by_name, write_image)
+from memory import INTERESTS, memory
 
-BASE = Path(__file__).parent
-DB_FILE = os.environ.get("VIMMEL_DB", BASE / "vimmel.db")
-COOKIE = "vimmel_session"
-SESSION_DAYS = 30
-UPLOADS = Path(os.environ.get("VIMMEL_UPLOADS", BASE / "uploads"))
-MAX_IMAGE_BYTES = 10 * 1024 * 1024
 MAX_POST_LENGTH = 5000
 MAX_STORY_LENGTH = 200
 MAX_BIO_LENGTH = 300
 MAX_MOOD_LENGTH = 60
 MAX_COMMENT_LENGTH = 1000
-REACTIONS = ["❤️", "😂", "😮", "😢", "🔥"]
 EXTEND_CHOICES = ["none", "friends", "all"]  # vem får bygga vidare
 LIKE_EMOJI = "❤️"  # den reaktion som räknas som "gillad"
 PAGE_SIZE = 20     # inlägg per sida
 SUGGESTIONS = 5    # vänförslag som visas
-INTERESTS = ["Mat", "Fika", "Gaming", "Träning", "Musik", "Film", "Djur",
-             "Resor", "Mode", "Böcker", "Foto", "Natur", "Teknik", "Politik"]
 
 hasher = PasswordHasher()
-UPLOADS.mkdir(parents=True, exist_ok=True)
 
 
 # ---------- Databas ----------
-
-@contextmanager
-def db():
-    conn = sqlite3.connect(DB_FILE)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys = ON")
-    try:
-        with conn:  # sparar om allt gick bra, ångrar annars
-            yield conn
-    finally:
-        conn.close()
-
 
 # Databasen skriver själv en avisering när något händer, så att det blir rätt
 # oavsett om det är en människa eller en bot som gör det. Bottar får inga egna.
@@ -119,12 +95,6 @@ NOTIFICATIONS_SQL = """
         SELECT id, NEW.to_id, 'friend' FROM users WHERE id = NEW.from_id AND NOT is_bot;
     END;
 """
-
-
-def add_column(conn, table, column, definition):
-    """Lägger till en kolumn i databaser som skapades innan den fanns."""
-    if column not in [row["name"] for row in conn.execute(f"PRAGMA table_info({table})")]:
-        conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
 
 
 def init_db():
@@ -228,98 +198,7 @@ def init_db():
         add_column(conn, "users", "is_bot", "INTEGER NOT NULL DEFAULT 0")
         conn.execute("CREATE INDEX IF NOT EXISTS posts_time ON posts(created_at, id)")
         conn.executescript(NOTIFICATIONS_SQL)
-
-
-# ---------- Flöde och vänförslag i minnet ----------
-
-class Memory:
-    """Vänskaper, inlägg och intressen, hållet i minnet.
-
-    Läses från databasen när servern startar och uppdateras efter varje ändring.
-    """
-
-    def __init__(self):
-        self.lock = threading.Lock()     # flera anrop kan pågå samtidigt
-        self.friends = defaultdict(set)  # person -> vänner
-        self.posts = defaultdict(list)   # person -> egna inlägg som (tid, id), äldst först
-        self.interests = {}              # person -> intressen
-        self.members = defaultdict(set)  # intresse -> personer
-
-    def load(self):
-        with db() as conn, self.lock:
-            self.friends.clear()
-            self.posts.clear()
-            self.interests.clear()
-            self.members.clear()
-            for row in conn.execute("SELECT id, interests FROM users"):
-                self._set_interests(row["id"], row["interests"])
-            for row in conn.execute("SELECT from_id, to_id FROM friendships WHERE accepted"):
-                self.friends[row["from_id"]].add(row["to_id"])
-                self.friends[row["to_id"]].add(row["from_id"])
-            for row in conn.execute("SELECT id, user_id, created_at FROM posts ORDER BY created_at, id"):
-                self.posts[row["user_id"]].append((row["created_at"], row["id"]))
-
-    def add_post(self, user_id, post_id):
-        with self.lock, db() as conn:
-            row = conn.execute("SELECT created_at FROM posts WHERE id = ?", (post_id,)).fetchone()
-            if row:
-                insort(self.posts[user_id], (row["created_at"], post_id))
-
-    def remove_post(self, user_id, post_id):
-        with self.lock:
-            self.posts[user_id] = [post for post in self.posts[user_id] if post[1] != post_id]
-
-    def sync_friends(self, a, b):
-        """Läser av databasen, så att minnet blir rätt även om två ändringar sker samtidigt."""
-        with self.lock, db() as conn:
-            change = set.add if friend_status(conn, a, b) == "friends" else set.discard
-            change(self.friends[a], b)
-            change(self.friends[b], a)
-
-    def _set_interests(self, user_id, text):  # anroparen håller låset
-        for interest in self.interests.pop(user_id, ()):
-            self.members[interest].discard(user_id)
-        self.interests[user_id] = set(filter(None, text.split(",")))
-        for interest in self.interests[user_id]:
-            self.members[interest].add(user_id)
-
-    def sync_interests(self, user_id):
-        with self.lock, db() as conn:
-            row = conn.execute("SELECT interests FROM users WHERE id = ?", (user_id,)).fetchone()
-            self._set_interests(user_id, row["interests"])
-
-    def suggestions(self, user_id, skip, limit):
-        """[(person, antal gemensamma vänner, gemensamma intressen)], bäst först.
-
-        Flest gemensamma vänner väger tyngst, sedan flest gemensamma intressen.
-        """
-        with self.lock:
-            mutual = Counter(other for friend in self.friends.get(user_id, ())
-                             for other in self.friends.get(friend, ()))
-            mine = self.interests.get(user_id, set())
-            shared = Counter(other for interest in mine for other in self.members[interest])
-            candidates = (mutual.keys() | shared.keys()) - skip
-            best = heapq.nlargest(limit, candidates, key=lambda p: (mutual[p], shared[p], p))
-            return [(p, mutual[p], [i for i in INTERESTS if i in mine and i in self.interests.get(p, ())])
-                    for p in best]
-
-    def circle(self, user_id):
-        """Du själv och dina vänner."""
-        with self.lock:
-            return {user_id, *self.friends.get(user_id, ())}
-
-    def feed(self, user_id, before, limit):
-        """Id för de nyaste inläggen från dig och dina vänner. before = (tid, id)."""
-        people = self.circle(user_id)
-        with self.lock:
-            # Varje persons lista är redan sorterad, så de behöver bara flätas ihop
-            newest_first = heapq.merge(*(reversed(self.posts.get(p, [])) for p in people), reverse=True)
-            if before:
-                newest_first = (post for post in newest_first if post < before)
-            return [post_id for _, post_id in islice(newest_first, limit)]
-
-
-memory = Memory()
+        conn.executescript(chat.CHAT_SQL)
 
 
 @asynccontextmanager
@@ -332,169 +211,12 @@ async def lifespan(app):
 
 
 app = FastAPI(title="Vimmel", lifespan=lifespan)
-
-
-# ---------- Bottarnas tempo ----------
-
-TEMPOS = {"paus": 0, "lugnt": 120, "lagom": 40, "livligt": 12}  # sekunder mellan nya inlägg
-LIVE_SCALE = float(os.environ.get("VIMMEL_LIVE", "1"))  # för tester: 0 = inget nytt, 0.1 = tio gånger fortare
-tick_lock = threading.Lock()
-last_bot_post = 0.0
-last_bot_tick = None
-
-
-def get_tempo(conn):
-    row = conn.execute("SELECT value FROM settings WHERE key = 'tempo'").fetchone()
-    return row["value"] if row else "lagom"
-
-
-def run_bot_plans():
-    """Gör det bottarna har planerat och som är dags: reaktioner, svar, vänskaper."""
-    global last_bot_tick
-    with tick_lock:
-        now = time.monotonic()
-        passed = now - (last_bot_tick or now)
-        last_bot_tick = now
-        with db() as conn:
-            seconds = TEMPOS[get_tempo(conn)] * LIVE_SCALE
-            # På lagom går bottarnas klocka som vanligt, på livligt fortare, på paus står den still
-            pairs = botlife.run_plans(conn, passed * TEMPOS["lagom"] / seconds) if seconds else []
-        for pair in pairs:
-            memory.sync_friends(*pair)
-
-
-def bot_tick(viewer):
-    """Sidan frågar efter nytt var femte sekund, och då får bottarna en chans att göra något.
-    Har ingen Vimmel öppet händer alltså ingenting."""
-    global last_bot_post
-    run_bot_plans()
-    with tick_lock:
-        with db() as conn:
-            seconds = TEMPOS[get_tempo(conn)] * LIVE_SCALE
-            if not seconds or time.monotonic() - last_bot_post < seconds:
-                return
-            new = botlife.new_post(conn, memory.circle(viewer["id"]), viewer)
-        if new:
-            last_bot_post = time.monotonic()
-            memory.add_post(*new)
-
-
-# ---------- Hjälpfunktioner ----------
-
-def clean_name(name):
-    name = name.strip()
-    if not 1 <= len(name) <= 40:
-        raise HTTPException(400, "Namnet måste vara 1–40 tecken")
-    return name
-
-
-def clean_text(text, max_length, what):
-    text = text.replace("\r\n", "\n").strip()
-    if len(text) > max_length:
-        raise HTTPException(400, f"{what} får vara högst {max_length} tecken")
-    return text
-
-
-def require_row(conn, table, row_id, message):
-    row = conn.execute(f"SELECT * FROM {table} WHERE id = ?", (row_id,)).fetchone()
-    if row is None:
-        raise HTTPException(404, message)
-    return row
-
-
-def require_own(conn, table, row_id, user_id, missing):
-    row = require_row(conn, table, row_id, missing)
-    if row["user_id"] != user_id:
-        raise HTTPException(403, "Du kan bara ändra och ta bort dina egna")
-    return row
+app.include_router(chat.router)
 
 
 def check_extend(extend):
     if extend not in EXTEND_CHOICES:
         raise HTTPException(400, "Okänt val för vem som får bygga vidare")
-
-
-def image_url(filename):
-    return f"/uploads/{filename}" if filename else None
-
-
-def public_user(row):
-    """Det om en användare som får skickas till webbläsaren."""
-    return {"id": row["id"], "username": row["username"], "name": row["name"],
-            "avatar": image_url(row["avatar"])}
-
-
-# ---------- Bilder ----------
-
-def image_extension(data):
-    """Tittar på filens innehåll, eftersom filnamnet kan ljuga."""
-    if data.startswith(b"\xff\xd8\xff"):
-        return ".jpg"
-    if data.startswith(b"\x89PNG\r\n\x1a\n"):
-        return ".png"
-    if data.startswith((b"GIF87a", b"GIF89a")):
-        return ".gif"
-    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
-        return ".webp"
-    return None
-
-
-def has_file(upload):
-    return upload is not None and bool(upload.filename)
-
-
-def read_image(upload):
-    """Läser och kontrollerar en uppladdad bild. Returnerar (innehåll, filändelse)."""
-    data = upload.file.read(MAX_IMAGE_BYTES + 1)
-    if len(data) > MAX_IMAGE_BYTES:
-        raise HTTPException(413, "Bilden får vara högst 10 MB")
-    extension = image_extension(data)
-    if extension is None:
-        raise HTTPException(400, "Bilden måste vara JPG, PNG, GIF eller WEBP")
-    return data, extension
-
-
-def write_image(image):
-    """Sparar i uploads/ och returnerar det nya filnamnet."""
-    data, extension = image
-    filename = secrets.token_hex(16) + extension
-    (UPLOADS / filename).write_bytes(data)
-    return filename
-
-
-def delete_image(filename):
-    if filename:
-        (UPLOADS / filename).unlink(missing_ok=True)
-
-
-def read_content(text, image, max_length, what):
-    """Gemensamt för inlägg och händelser: det krävs text eller bild."""
-    text = clean_text(text, max_length, what)
-    if not text and not has_file(image):
-        raise HTTPException(400, "Skriv något eller välj en bild")
-    filename = write_image(read_image(image)) if has_file(image) else None
-    return text, filename
-
-
-def delete_images(rows):
-    for row in rows:
-        delete_image(row["image"])
-
-
-def edit_content(conn, table, row, text, image, remove_image, max_length, what):
-    """Ändrar text och bild. Returnerar den gamla bilden om den ska raderas."""
-    text = clean_text(text, max_length, what)
-    new_image = read_image(image) if has_file(image) else None
-    kept = None if remove_image else row["image"]
-    if not text and not new_image and not kept:
-        raise HTTPException(400, "Skriv något eller välj en bild")
-    filename = write_image(new_image) if new_image else kept
-    if (text, filename) != (row["text"], row["image"]):
-        conn.execute(
-            f"UPDATE {table} SET text = ?, image = ?, edited_at = CURRENT_TIMESTAMP WHERE id = ?",
-            (text, filename, row["id"]),
-        )
-    return row["image"] if filename != row["image"] else None
 
 
 # ---------- Inloggning ----------
@@ -514,19 +236,6 @@ def start_session(conn, response, user_id):
     token = secrets.token_urlsafe(32)
     conn.execute("INSERT INTO sessions (token, user_id) VALUES (?, ?)", (token, user_id))
     response.set_cookie(COOKIE, token, max_age=SESSION_DAYS * 86400, httponly=True, samesite="lax")
-
-
-def current_user(token: str | None = Cookie(None, alias=COOKIE)):
-    """Lägg till user=Depends(current_user) på allt som kräver inloggning."""
-    with db() as conn:
-        row = conn.execute(
-            "SELECT users.* FROM sessions JOIN users ON users.id = sessions.user_id "
-            "WHERE token = ? AND sessions.created_at > datetime('now', ?)",
-            (token, f"-{SESSION_DAYS} days"),
-        ).fetchone()
-    if row is None:
-        raise HTTPException(401, "Du är inte inloggad")
-    return public_user(row)
 
 
 @app.post("/api/register", status_code=201)
@@ -584,42 +293,6 @@ def me(user=Depends(current_user)):
 
 # ---------- Vänner ----------
 
-def user_by_name(conn, username):
-    row = conn.execute("SELECT * FROM users WHERE username = ?", (username,)).fetchone()
-    if row is None:
-        raise HTTPException(404, "Användaren finns inte")
-    return row
-
-
-def friendship(conn, a, b):
-    """Raden mellan två personer, oavsett vem som skickade förfrågan."""
-    return conn.execute(
-        "SELECT * FROM friendships WHERE (from_id = ? AND to_id = ?) OR (from_id = ? AND to_id = ?)",
-        (a, b, b, a),
-    ).fetchone()
-
-
-def friend_status(conn, viewer_id, other_id):
-    """me, none, sent (du har frågat), received (de har frågat) eller friends."""
-    if viewer_id == other_id:
-        return "me"
-    row = friendship(conn, viewer_id, other_id)
-    if row is None:
-        return "none"
-    if row["accepted"]:
-        return "friends"
-    return "sent" if row["from_id"] == viewer_id else "received"
-
-
-def friends_of(conn, user_id):
-    return conn.execute(
-        "SELECT users.* FROM friendships JOIN users "
-        "ON users.id = CASE WHEN from_id = :id THEN to_id ELSE from_id END "
-        "WHERE accepted AND :id IN (from_id, to_id) ORDER BY users.name",
-        {"id": user_id},
-    ).fetchall()
-
-
 def may_extend(owner_id, extend, user_id, friend_ids):
     """Får user_id bygga vidare på ett inlägg som ägs av owner_id?"""
     return (user_id == owner_id or extend == "all"
@@ -637,8 +310,9 @@ def add_friend(username: str, user=Depends(current_user)):
         asked = conn.execute("INSERT OR IGNORE INTO friendships (from_id, to_id) VALUES (?, ?)",
                              (user["id"], other["id"])).rowcount
         # Hade den andra redan frågat så är det här ett ja
-        conn.execute("UPDATE friendships SET accepted = 1 WHERE from_id = ? AND to_id = ?",
-                     (other["id"], user["id"]))
+        if conn.execute("UPDATE friendships SET accepted = 1 WHERE from_id = ? AND to_id = ? AND NOT accepted",
+                        (other["id"], user["id"])).rowcount and other["is_bot"]:
+            botlife.on_friends(conn, other["id"], user["id"])
         status = friend_status(conn, user["id"], other["id"])
         if other["is_bot"] and asked and status == "sent":
             botlife.on_request(conn, other["id"], user["id"])
@@ -1213,9 +887,10 @@ def number_list(text):
 
 @app.get("/api/live")
 def live(posts: str = "", comments: str = "", after: int | None = None, profile: str | None = None,
-         user=Depends(current_user)):
+         after_message: int | None = None, user=Depends(current_user)):
     """Det sidan frågar efter var femte sekund.
-    posts = inläggen som syns, comments = de vars kommentarer är öppna, after = senaste aviseringen man har."""
+    posts = inläggen som syns, comments = de vars kommentarer är öppna,
+    after och after_message = senaste aviseringen och meddelandet man har."""
     run_bot_plans()
     ids, open_ids = number_list(posts), number_list(comments)
     with db() as conn:
@@ -1233,6 +908,7 @@ def live(posts: str = "", comments: str = "", after: int | None = None, profile:
             "latest": max((notice["id"] for notice in notices), default=0),
             "news": [n for n in notices if after is not None and n["id"] > after and n["unread"]],
             "requests": friend_requests(user),
+            "chats": chat.news(conn, user["id"], after_message),
             "friend_status": friend_status(conn, user["id"], person["id"]) if person else None,
         }
 

@@ -9,7 +9,6 @@ const storyEditor = (() => {
   // Hörnen behåller proportionerna, sidorna (bara bilder) drar åt ett håll.
   const CORNERS = [[1, 1], [-1, 1], [1, -1], [-1, -1]];
   const SIDES = [[1, 0], [-1, 0], [0, 1], [0, -1]];
-  const EMOJIS = "😀 😂 🥰 😎 😭 😡 🤔 😴 🥳 😱 🙄 👍 👏 🙌 💪 👀 ❤️ 💔 🔥 ✨ 🎉 🎂 ☕ 🍕 🌧️ ☀️ ❄️ 🌸 🐶 🐱 ⚽ 🎵".split(" ");
   const COLORS = ["#ffffff", "#000000", "#7c4dff", "#ff5c8a", "#ffd54a", "#3ddc97", "#29b6f6", "#ff7043"];
 
   const dialog = $("#story-dialog");

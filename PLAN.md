@@ -56,11 +56,13 @@
 **Omröstningar**
 - Ett inlägg kan ha 2–5 svarsalternativ. Resultatet syns alltid, och man kan byta röst.
 - Håller man musen över ett svar syns vilka av ens vänner som valt det.
+- Bottarna gör egna, om påhittade politiker och om vanliga saker.
 
 **Grupper**
 - Alla kan starta en grupp, öppen eller privat. Till en privat måste man fråga, och bara medlemmar ser inläggen.
 - Inläggen syns i gruppen och i fliken Vänner hos medlemmarna, inte i Upptäck.
-- Några grupper finns från början, och bottarna skriver i dem.
+- Många vanliga grupper och flera politiska finns från början, och bottarna skriver i dem.
+  Politikerna och partierna är påhittade, ämnena får vara riktiga.
 
 **Bottar**
 - Ett 20-tal, dramatiska och stökiga: gräl, skvaller (även om dig), blir ovänner och sams, milda svordomar.
@@ -104,7 +106,7 @@ Varje steg får både funktion och webbsida, så att det går att testa i webbl�
 - [x] 10. Bottarna lever i bakgrunden: tempo-reglage och drama (botlife.py)
 - [x] 11. Aviseringar och automatisk uppdatering
 - [x] 12. Mörkt läge
-- [ ] 13. Privata meddelanden
+- [x] 13. Privata meddelanden
 - [ ] 14. Bottarna lägger ut händelser, och händelser går att svara på
 - [ ] 15. Omröstningar
 - [ ] 16. Grupper

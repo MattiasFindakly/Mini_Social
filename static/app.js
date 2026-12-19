@@ -3,7 +3,8 @@ const $ = (selector) => document.querySelector(selector);
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 const STORY_MS = 5000;
 const PAGE_SIZE = 20; // samma som i main.py
-const REACTIONS = ["❤️", "😂", "😮", "😢", "🔥"]; // samma som i main.py
+const REACTIONS = ["❤️", "😂", "😮", "😢", "🔥"]; // samma som i core.py
+const EMOJIS = "😀 😂 🥰 😎 😭 😡 🤔 😴 🥳 😱 🙄 👍 👏 🙌 💪 👀 ❤️ 💔 🔥 ✨ 🎉 🎂 ☕ 🍕 🌧️ ☀️ ❄️ 🌸 🐶 🐱 ⚽ 🎵".split(" ");
 
 let me = null;        // inloggad användare
 let view = 0;         // höjs vid varje sidbyte, så att sena svar kan ignoreras
@@ -750,7 +751,7 @@ async function pollLive() {
   const cards = [...document.querySelectorAll(".post")].filter(onScreen);
   const ids = (some) => [...new Set(some.map((card) => card.dataset.id))].join(",");
   let query = `posts=${ids(cards)}&comments=${ids(cards.filter((card) => card.commentsOpen()))}`;
-  if (latestNotice !== null) query += `&after=${latestNotice}`;
+  if (latestNotice !== null) query += `&after=${latestNotice}&after_message=${latestMessage}`;
   if (username) query += `&profile=${username}`;
   const live = await api(`live?${query}`);
   if (current !== view || before !== changes) return; // gammalt svar, nästa kommer snart
@@ -770,7 +771,7 @@ async function pollLive() {
 async function poll() {
   if (me && !document.hidden) {
     try {
-      if (!address().username) await pollFeed();
+      if (address().page === "home") await pollFeed();
       if (me) await pollLive();
     } catch {
       // nytt försök om en stund
@@ -952,13 +953,21 @@ async function setFriendship(user, method) {
 let requests = [];        // obesvarade vänförfrågningar till dig
 let unread = 0;           // olästa aviseringar
 let latestNotice = null;  // id för den senaste, null tills vi frågat första gången
+let unreadChats = 0;      // chattar med något oläst
+let latestMessage = 0;    // id för det senaste meddelandet
 
 function updateBadges() {
-  const count = requests.length + unread;
-  for (const badge of document.querySelectorAll(".badge")) {
-    badge.textContent = count;
-    badge.hidden = count === 0;
+  const notices = requests.length + unread;
+  const counts = { notices, chats: unreadChats, all: notices + unreadChats };
+  for (const badge of document.querySelectorAll("#dock .badge")) {
+    badge.textContent = counts[badge.dataset.for];
+    badge.hidden = !counts[badge.dataset.for];
   }
+}
+
+function setUnreadChats(count) {
+  unreadChats = count;
+  updateBadges();
 }
 
 function renderRequests(users) {
@@ -1043,21 +1052,33 @@ function receiveNotices(live) {
   const asking = live.requests.filter((user) => !known.has(user.username));
   if (asking.length || live.requests.length !== requests.length) renderRequests(live.requests);
   unread = live.unread;
-  updateBadges();
+  setUnreadChats(live.chats.unread);
 
   const first = latestNotice === null; // det som hände innan man öppnade sidan plingar inte
   latestNotice = Math.max(latestNotice ?? 0, live.latest);
+  latestMessage = Math.max(latestMessage, live.chats.latest);
   if (first) return;
   if (live.news.length && openPanel === "notifications") loadNotices();
-  const count = live.news.length + asking.length;
-  const more = count > 1 ? ` (och ${count - 1} till)` : "";
-  if (live.news.length) {
-    const notice = live.news[0];
-    showToast(notice.users[0], `${names(notice.users)} ${noticeAction(notice)}${more}`, () => openNotice(notice));
-  } else if (asking.length) {
-    showToast(asking[0], `${asking[0].name} vill bli din vän${more}`,
-      () => (location.hash = profileUrl(asking[0])));
-  }
+  const happened = [
+    ...live.chats.news.filter((message) => !chat.isOpenWith(message.user)).map((message) => ({
+      user: message.user,
+      text: `${message.user.name}: ${message.text || (message.image ? "📷 Bild" : "")}`,
+      open: () => (location.hash = `#/m/${message.user.username}`),
+    })),
+    ...live.news.map((notice) => ({
+      user: notice.users[0],
+      text: `${names(notice.users)} ${noticeAction(notice)}`,
+      open: () => openNotice(notice),
+    })),
+    ...asking.map((user) => ({
+      user,
+      text: `${user.name} vill bli din vän`,
+      open: () => (location.hash = profileUrl(user)),
+    })),
+  ];
+  if (!happened.length) return;
+  const more = happened.length > 1 ? ` (och ${happened.length - 1} till)` : "";
+  showToast(happened[0].user, happened[0].text + more, happened[0].open);
 }
 
 // En liten ruta i hörnet, bara en åt gången
@@ -1234,7 +1255,9 @@ function renderProfile(data) {
   $("#profile-bio").textContent = data.bio;
   $("#profile-interests").replaceChildren(...data.interests.map((i) => el("span", "chip", i)));
   $("#edit-profile").hidden = !data.is_me;
-  $("#profile-friendship").replaceChildren(...friendButtons(data, data.friend_status));
+  const write = el("a", "button secondary", "💬 Meddelande");
+  write.href = `#/m/${data.username}`;
+  $("#profile-friendship").replaceChildren(...friendButtons(data, data.friend_status), ...(data.is_me ? [] : [write]));
   $("#friends-title").textContent = `Vänner (${data.friends.length})`;
   $("#friend-list").replaceChildren(...data.friends.map((friend) => person(friend, `@${friend.username}`)));
   $("#no-friends").hidden = data.friends.length > 0;
@@ -1281,7 +1304,7 @@ onSubmit($("#profile-form"), async (data) => {
 
 // ---------- Flikarna på vänsterkanten och sök ----------
 
-const PANELS = { search: "Sök", messages: "Meddelanden", notifications: "Aviseringar" };
+const PANELS = { search: "Sök", notifications: "Aviseringar" };
 let openPanel = null;
 let searchTimer;
 let searchNumber = 0;
@@ -1291,8 +1314,6 @@ function openDrawer(panel) {
   $("#drawer-title").textContent = PANELS[panel];
   $("#panel-search").hidden = panel !== "search";
   $("#panel-notifications").hidden = panel !== "notifications";
-  $("#panel-soon").hidden = panel !== "messages";
-  $("#panel-soon").textContent = `${PANELS[panel]} kommer i ett senare steg.`;
   $("#drawer").hidden = false;
   $("#dock").classList.add("open");
   if (panel === "search") $("#search-input").focus();
@@ -1337,7 +1358,12 @@ $("#search-input").addEventListener("input", () => {
   searchTimer = setTimeout(() => search(number), 200);
 });
 
-for (const tab of document.querySelectorAll("#dock button")) {
+$("#chat-tab").addEventListener("click", () => {
+  $("#chat-tab").blur();
+  closeDrawer();
+  location.hash = "#/m";
+});
+for (const tab of document.querySelectorAll("#dock [data-panel]")) {
   tab.addEventListener("click", () => {
     tab.blur();
     if (openPanel === tab.dataset.panel) closeDrawer();
@@ -1379,17 +1405,26 @@ showTheme(document.documentElement.dataset.theme);
 // ---------- Sidbyten och in-/utloggning ----------
 
 // Adressen bestämmer vad som visas:
-// #/ vänners flöde, #/upptack allas, #/u/namn en profil, #/u/namn/gillade gillade
+// #/ vänners flöde, #/upptack allas, #/u/namn en profil, #/u/namn/gillade gillade, #/m chattar, #/m/namn en chatt
 function address() {
-  const match = location.hash.match(/^#\/u\/([a-z0-9_.]+)(\/gillade)?$/);
-  return { username: match?.[1], likes: Boolean(match?.[2]), explore: location.hash === "#/upptack" };
+  const profileMatch = location.hash.match(/^#\/u\/([a-z0-9_.]+)(\/gillade)?$/);
+  const chatMatch = location.hash.match(/^#\/m(?:\/([a-z0-9_.]+))?$/);
+  return {
+    page: profileMatch ? "profile" : chatMatch ? "chat" : "home",
+    username: profileMatch?.[1],
+    likes: Boolean(profileMatch?.[2]),
+    explore: location.hash === "#/upptack",
+    chatWith: chatMatch?.[1] ?? null,
+  };
 }
 
 // Hämtar om det som visas, utan att stänga rutor och flikar
 function refresh() {
-  const { username } = address();
-  if (username) {
+  const { page, username, chatWith } = address();
+  if (page === "profile") {
     loadProfile(username);
+  } else if (page === "chat") {
+    chat.show(chatWith);
   } else {
     loadStories();
     loadPosts();
@@ -1401,14 +1436,16 @@ function route() {
   view += 1;
   closeDrawer();
   closeDialogs();
-  const { username, explore } = address();
+  const { page, explore } = address();
+  $(".layout").hidden = page === "chat";
+  $("#chat-page").hidden = page !== "chat";
   loadRequests();
   loadSuggestions();
   $("#more-profile-posts").hidden = true;
-  $("#home").hidden = Boolean(username);
+  $("#home").hidden = page !== "home";
   $("#profile-error").hidden = true;
-  if (!username) {
-    $("#profile").hidden = true;
+  if (page !== "profile") $("#profile").hidden = true;
+  if (page === "home") {
     $("#tab-friends").classList.toggle("active", !explore);
     $("#tab-explore").classList.toggle("active", explore);
     $("#no-posts").textContent = explore
@@ -1449,7 +1486,10 @@ function showAuth() {
   closeDialogs();
   clearSearch();
   unread = 0;
+  unreadChats = 0;
   latestNotice = null;
+  latestMessage = 0;
+  chat.clear();
   $("#toast").hidden = true;
   $("#notice-list").replaceChildren();
   renderRequests([]);
@@ -1502,4 +1542,5 @@ $("#logout").addEventListener("click", async () => {
   showAuth();
 });
 
-api("me").then(showApp).catch(showAuth);
+// När alla skript är inlästa
+document.addEventListener("DOMContentLoaded", () => api("me").then(showApp).catch(showAuth));

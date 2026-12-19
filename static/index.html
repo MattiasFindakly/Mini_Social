@@ -154,16 +154,54 @@
       </aside>
     </div>
 
+    <!-- Privata meddelanden -->
+    <section id="chat-page" class="card chat-page" hidden>
+      <aside class="chat-side">
+        <h3>Meddelanden</h3>
+        <p id="no-chats" class="muted" hidden>Inga meddelanden än.</p>
+        <div id="chat-list"></div>
+        <h4 id="chat-requests-title" class="muted small" hidden>Meddelandeförfrågningar</h4>
+        <div id="chat-requests"></div>
+      </aside>
+      <div class="chat-main">
+        <p id="chat-empty" class="muted empty"></p>
+        <div id="chat-view" class="chat-view" hidden>
+          <header id="chat-who" class="chat-who"></header>
+          <div id="chat-messages" class="chat-messages"></div>
+          <div id="chat-request" class="chat-request" hidden>
+            <p id="chat-request-text"></p>
+            <button type="button" id="chat-accept" class="button">Godkänn</button>
+            <button type="button" id="chat-decline" class="button secondary">Ta bort</button>
+          </div>
+          <form id="chat-form" class="chat-form">
+            <div class="preview" hidden>
+              <img alt="Förhandsvisning">
+              <button type="button" class="remove-image" aria-label="Ta bort bilden">✕</button>
+            </div>
+            <div id="chat-emojis" class="emoji-grid chat-emojis" hidden></div>
+            <div class="comment-row">
+              <button type="button" id="chat-emoji" class="icon-button" aria-label="Emojis">😊</button>
+              <button type="button" class="icon-button pick-image" aria-label="Lägg till bild">📷</button>
+              <textarea name="text" rows="1" maxlength="2000" aria-label="Meddelande" placeholder="Skriv ett meddelande"></textarea>
+              <button class="button">Skicka</button>
+            </div>
+            <input type="file" name="image" accept="image/jpeg,image/png,image/gif,image/webp" hidden>
+            <p class="error" role="alert"></p>
+          </form>
+        </div>
+      </div>
+    </section>
+
     <!-- Flikarna på vänsterkanten -->
     <nav id="dock" class="dock" aria-label="Snabbmeny">
       <div class="dock-tabs">
         <div class="dock-inner">
           <button type="button" data-panel="search">🔍 Sök</button>
-          <button type="button" data-panel="messages">💬 Meddelanden</button>
-          <button type="button" data-panel="notifications">🔔 Aviseringar <span class="badge" hidden></span></button>
+          <button type="button" id="chat-tab">💬 Meddelanden <span class="badge" data-for="chats" hidden></span></button>
+          <button type="button" data-panel="notifications">🔔 Aviseringar <span class="badge" data-for="notices" hidden></span></button>
         </div>
       </div>
-      <span class="dock-handle" aria-hidden="true">›<span class="badge" hidden></span></span>
+      <span class="dock-handle" aria-hidden="true">›<span class="badge" data-for="all" hidden></span></span>
     </nav>
 
     <aside id="drawer" class="card drawer" hidden>
@@ -183,7 +221,6 @@
         <div id="notice-list"></div>
         <p id="no-notices" class="muted" hidden>Inga aviseringar än.</p>
       </div>
-      <p id="panel-soon" class="muted" hidden></p>
     </aside>
 
     <dialog id="story-dialog">
@@ -335,5 +372,6 @@
   <script src="/static/faces.js"></script>
   <script src="/static/app.js"></script>
   <script src="/static/story-editor.js"></script>
+  <script src="/static/chat.js"></script>
 </body>
 </html>

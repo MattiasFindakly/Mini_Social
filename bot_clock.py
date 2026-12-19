@@ -1,0 +1,55 @@
+"""Bottarnas klocka: hur fort det händer saker, och vad som är dags att göra."""
+import os
+import threading
+import time
+
+import botlife
+from core import db
+from memory import memory
+
+TEMPOS = {"paus": 0, "lugnt": 120, "lagom": 40, "livligt": 12}  # sekunder mellan nya inlägg
+LIVE_SCALE = float(os.environ.get("VIMMEL_LIVE", "1"))  # för tester: 0 = inget nytt, 0.1 = tio gånger fortare
+tick_lock = threading.Lock()
+last_bot_post = 0.0
+last_bot_tick = None
+
+
+def get_tempo(conn):
+    row = conn.execute("SELECT value FROM settings WHERE key = 'tempo'").fetchone()
+    return row["value"] if row else "lagom"
+
+
+def speed(conn):
+    """Hur fort bottarnas klocka går: 1 på lagom, fortare på livligt, 0 på paus."""
+    seconds = TEMPOS[get_tempo(conn)] * LIVE_SCALE
+    return TEMPOS["lagom"] / seconds if seconds else 0
+
+
+def run_bot_plans():
+    """Gör det bottarna har planerat och som är dags: reaktioner, svar, vänskaper."""
+    global last_bot_tick
+    with tick_lock:
+        now = time.monotonic()
+        passed = now - (last_bot_tick or now)
+        last_bot_tick = now
+        with db() as conn:
+            rate = speed(conn)
+            pairs = botlife.run_plans(conn, passed * rate) if rate else []
+        for pair in pairs:
+            memory.sync_friends(*pair)
+
+
+def bot_tick(viewer):
+    """Sidan frågar efter nytt var femte sekund, och då får bottarna en chans att göra något.
+    Har ingen Vimmel öppet händer alltså ingenting."""
+    global last_bot_post
+    run_bot_plans()
+    with tick_lock:
+        with db() as conn:
+            seconds = TEMPOS[get_tempo(conn)] * LIVE_SCALE
+            if not seconds or time.monotonic() - last_bot_post < seconds:
+                return
+            new = botlife.new_post(conn, memory.circle(viewer["id"]), viewer)
+        if new:
+            last_bot_post = time.monotonic()
+            memory.add_post(*new)
