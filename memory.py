@@ -22,6 +22,7 @@ class Memory:
         self.friends = defaultdict(set)  # person -> vänner
         self.posts = defaultdict(list)   # person -> egna inlägg som (tid, id), äldst först
         self.interests = {}              # person -> intressen
+        self.passive = set()             # testanvändare, föreslås sist
         self.members = defaultdict(set)  # intresse -> personer
         self.groups = defaultdict(set)       # person -> grupper
         self.group_posts = defaultdict(list)  # grupp -> inlägg som (tid, id), äldst först
@@ -34,8 +35,11 @@ class Memory:
             self.members.clear()
             self.groups.clear()
             self.group_posts.clear()
-            for row in conn.execute("SELECT id, interests FROM users"):
+            self.passive.clear()
+            for row in conn.execute("SELECT id, interests, is_bot FROM users"):
                 self._set_interests(row["id"], row["interests"])
+                if row["is_bot"] == 2:
+                    self.passive.add(row["id"])
             for row in conn.execute("SELECT from_id, to_id FROM friendships WHERE accepted"):
                 self.friends[row["from_id"]].add(row["to_id"])
                 self.friends[row["to_id"]].add(row["from_id"])
@@ -100,7 +104,7 @@ class Memory:
             mine = self.interests.get(user_id, set())
             shared = Counter(other for interest in mine for other in self.members[interest])
             candidates = (mutual.keys() | shared.keys()) - skip
-            best = heapq.nlargest(limit, candidates, key=lambda p: (mutual[p], shared[p], p))
+            best = heapq.nlargest(limit, candidates, key=lambda p: (p not in self.passive, mutual[p], shared[p], p))
             return [(p, mutual[p], [i for i in INTERESTS if i in mine and i in self.interests.get(p, ())])
                     for p in best]
 

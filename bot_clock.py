@@ -16,6 +16,7 @@ LIVE_SCALE = float(os.environ.get("VIMMEL_LIVE", "1"))  # för tester: 0 = inget
 tick_lock = threading.Lock()
 last_bot_post = 0.0
 last_bot_tick = None
+data_version = None  # ändras av testdata.py
 
 
 def get_tempo(conn):
@@ -31,14 +32,18 @@ def speed(conn):
 
 def run_bot_plans():
     """Gör det bottarna har planerat och som är dags: reaktioner, svar, vänskaper."""
-    global last_bot_tick
+    global last_bot_tick, data_version
     with tick_lock:
         now = time.monotonic()
         passed = now - (last_bot_tick or now)
         last_bot_tick = now
         with db() as conn:
+            version = conn.execute("SELECT value FROM settings WHERE key = 'data_version'").fetchone()
             rate = speed(conn)
             pairs = botlife.run_plans(conn, passed * rate) if rate else []
+        if version and version["value"] != data_version:
+            data_version = version["value"]
+            memory.load()
         for a, b in pairs:
             if a == "group":
                 memory.sync_groups(b)

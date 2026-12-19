@@ -297,13 +297,13 @@ def welcome(conn, user_id):
     if not ENABLED:
         return
     marks = ",".join("?" * len(GREETERS))
-    for row in conn.execute(f"SELECT id FROM users WHERE is_bot AND name IN ({marks})", GREETERS).fetchall():
+    for row in conn.execute(f"SELECT id FROM users WHERE is_bot = 1 AND name IN ({marks})", GREETERS).fetchall():
         conn.execute("INSERT OR IGNORE INTO friendships (from_id, to_id) VALUES (?, ?)", (row["id"], user_id))
 
 
 def create(conn, uploads, hasher):
     """Skapar bottarna och deras historia första gången servern startar."""
-    if not ENABLED or conn.execute("SELECT 1 FROM users WHERE is_bot").fetchone():
+    if not ENABLED or conn.execute("SELECT 1 FROM users WHERE is_bot = 1").fetchone():
         return
     rng = random.Random(20)  # samma slump varje gång
     now = datetime.now(timezone.utc)
@@ -568,7 +568,7 @@ def compose(key, viewer_name, used):
 def writers(conn):
     """Bottarna i databasen, som (id, kortnamn)."""
     keys = {name: key for key, _, name, *_ in BOTS}
-    return [(row["id"], keys[row["name"]]) for row in conn.execute("SELECT id, name FROM users WHERE is_bot")
+    return [(row["id"], keys[row["name"]]) for row in conn.execute("SELECT id, name FROM users WHERE is_bot = 1")
             if row["name"] in keys]
 
 

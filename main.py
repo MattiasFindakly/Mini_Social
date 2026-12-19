@@ -201,7 +201,7 @@ def init_db():
         add_column(conn, "users", "mood", "TEXT NOT NULL DEFAULT ''")
         add_column(conn, "users", "interests", "TEXT NOT NULL DEFAULT ''")
         add_column(conn, "users", "show_likes", "INTEGER NOT NULL DEFAULT 0")
-        add_column(conn, "users", "is_bot", "INTEGER NOT NULL DEFAULT 0")
+        add_column(conn, "users", "is_bot", "INTEGER NOT NULL DEFAULT 0")  # 1 = bot, 2 = testanvändare (testdata.py)
         conn.execute("CREATE INDEX IF NOT EXISTS posts_time ON posts(created_at, id)")
         conn.executescript(NOTIFICATIONS_SQL)
         conn.executescript(chat.CHAT_SQL)
@@ -376,7 +376,7 @@ def suggestions(user=Depends(current_user)):
             used = [*skip, *(person_id for person_id, _, _ in found)]
             marks = ",".join("?" * len(used))
             newest = conn.execute(
-                f"SELECT id FROM users WHERE id NOT IN ({marks}) ORDER BY id DESC LIMIT ?",
+                f"SELECT id FROM users WHERE id NOT IN ({marks}) ORDER BY is_bot = 2, id DESC LIMIT ?",
                 (*used, SUGGESTIONS - len(found)),
             )
             found += [(row["id"], 0, []) for row in newest]
@@ -1061,7 +1061,7 @@ def search(q: str = "", user=Depends(current_user)):
         conn.create_function("casefold", 1, str.casefold)
         rows = conn.execute(
             "SELECT * FROM users WHERE instr(casefold(name), ?) > 0 OR instr(username, ?) > 0 "
-            "ORDER BY name LIMIT 20",
+            "ORDER BY is_bot = 2, name LIMIT 20",
             (q, q),
         ).fetchall()
     return [public_user(row) for row in rows]
